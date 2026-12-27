@@ -14,21 +14,28 @@ final class BLELink: NSObject, Link, CBCentralManagerDelegate, CBPeripheralDeleg
         dev = nil; ch = [:]
         guard cm.state == .poweredOn else { return }
         lamp.phase = .searching
-        cm.scanForPeripherals(withServices: [BLELink.id(1)])
+        cm.scanForPeripherals(withServices: [BLELink.id(1), CBUUID(string: "180F")], options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+    }
+    /// Prozent aus der Lade-Durchsage: FF FF "FFLY" Prozent 1
+    static func charge(_ d: Data?) -> Int? {
+        guard let b = d.map({ [UInt8]($0) }), b.count == 8, Array(b[0..<6]) == [0xFF, 0xFF] + Array("FFLY".utf8), b[7] == 1, b[6] <= 100 else { return nil }
+        return Int(b[6])
     }
     private func retry(_ p: CBPeripheral) { cm.cancelPeripheralConnection(p) }
 
     func centralManagerDidUpdateState(_ c: CBCentralManager) {
         switch c.state {
         case .poweredOn: scan()
-        case .poweredOff: lamp.lost(); lamp.phase = .problem("Bluetooth ist aus. Bitte oben in der Menüleiste einschalten.")
-        case .unauthorized: lamp.phase = .problem("Die App darf kein Bluetooth benutzen. Erlaube es unter Systemeinstellungen → Datenschutz & Sicherheit → Bluetooth.")
-        case .unsupported: lamp.phase = .problem("Dieser Mac hat kein passendes Bluetooth.")
+        case .poweredOff: lamp.lost(); lamp.phase = .problem(tr("Bluetooth ist aus. Bitte oben in der Menüleiste einschalten."))
+        case .unauthorized: lamp.phase = .problem(tr("Die App darf kein Bluetooth benutzen. Erlaube es unter Systemeinstellungen → Datenschutz & Sicherheit → Bluetooth."))
+        case .unsupported: lamp.phase = .problem(tr("Dieser Mac hat kein passendes Bluetooth."))
         default: break
         }
     }
     func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData: [String: Any], rssi: NSNumber) {
-        guard dev == nil else { return }
+        if let n = BLELink.charge(advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data) { lamp.hear(n); return }
+        let ids = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        guard dev == nil, ids.contains(BLELink.id(1)) else { return }      // andere Geraete mit Akkudienst nie verbinden
         dev = p; p.delegate = self
         c.stopScan(); lamp.phase = .connecting; c.connect(p)
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in

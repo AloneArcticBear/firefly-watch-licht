@@ -256,3 +256,12 @@ Taste P0.07 und led_step v2 funktionieren am Gerät.
 - Befehl 0x35 2 und 3 legt die beiden Hälften auf Merkmal 0005 ("BAT1", Hälfte, Anzahl, Alter in min, jetzt, Lader, 3 frei, 84 Werte, neuester zuerst).
 - Behoben: Direkt nach dem Licht zählten Messungen von vor der Fahrt mit, die Akkuanzeige sprang deshalb kurz nach oben (seit Firmware 8 oder früher).
 - Im Simulator geprüft. Nutzer meldet: läuft auf der Lampe (Einzelheiten nicht abgefragt). Offen: ob der Lade-Pin nach dem stündlichen Einschalten in echt sofort stimmt, und der echte Stromverbrauch der Messung.
+
+## Firmware 11 und App 1.9 (`firefly_v11/`, `Firefly_1.9.app`)
+- Auflegen: einmal der Akkustand (alle LEDs, 1 x je 10 %), höchstens einmal pro Stunde. Danach Status-LED: rot unter 30 %, gelb unter 80 %, grün, ab 95 % dauernd grün. Geht auch in der Ruhezeit. Bei "ganz aus" auf dem Pad bleibt sie dunkel.
+- Lade-Durchsage ohne Kopplung: nicht verbindbare Werbung (ADV_SCAN_IND) mit Dienst 180F, Herstellerdaten `FF FF "FFLY" Prozent 01`, Name in der Scan-Antwort "Firefly 50 %". FFFF ist die Test-Nummer, keine eigene Firmen-Kennung.
+- Während der Durchsage gibt es keine normale Werbung: Uhr und iPhone finden die Lampe dann nicht. Licht, laufendes Training, Einstell-Modus und 2 min nach einem Tastendruck gehen vor.
+- Falscher Ladepin bei abgeschalteter Versorgung: weckt höchstens einmal pro Stunde.
+- App: fünf Sprachen (Texte.swift, Prüfung `--test-sprachen`), Ladebalken, Durchsage lesen (`--test-durchsage`).
+- Nicht im Batterien-Widget vom iPhone: Dafür müsste die Lampe verbunden sein und den Akkudienst 180F als echten Dienst anbieten. Nicht gebaut, nicht geprüft.
+- Nur im Simulator geprüft. Offen: alles auf der echten Lampe, vor allem Ladepin, Farben und ob die Lampe eine eigene Lade-LED hat.

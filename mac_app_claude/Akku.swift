@@ -24,11 +24,20 @@ extension Lamp {
         guard !battery.charging, let p = status?.battery else { return false }
         return p <= 20 || (usage?.tomorrow).map { $0 > 0 && p < min(80, $0) + 10 } == true
     }
+    var batteryText: String {
+        let t = battery.percent.map { tr("etwa {0} %", $0) } ?? tr("unbekannt")
+        return battery.charging ? tr("{0}, lädt", t) : t
+    }
+    /// Geladene Prozent seit dem Auflegen: letzter Stundenwert vor dem Laden gegen jetzt
+    var chargedSince: Int? {
+        guard battery.charging, let now = status?.battery, let first = history.first, first.charging, let old = history.first(where: { !$0.charging }), now > old.percent else { return nil }
+        return now - old.percent
+    }
     var daysLeft: Int? {
         guard let p = status?.battery, let n = usage?.tomorrow, n > 0 else { return nil }
         return max(0, (p - 10) / n)
     }
-    func modeName(_ id: Int) -> String? { saved.flatMap { s in (0..<s.count).first { Int(crc16(s.modes[$0].bytes) & 255) == id } }.map { "Modus \($0 + 1)" } }
+    func modeName(_ id: Int) -> String? { saved.flatMap { s in (0..<s.count).first { Int(crc16(s.modes[$0].bytes) & 255) == id } }.map { tr("Modus {0}", $0 + 1) } }
 }
 
 func duration(_ m: Int) -> String { m < 60 ? "\(m) min" : m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min" }
@@ -37,44 +46,52 @@ struct BatteryView: View {
     @ObservedObject var lamp: Lamp
     private func note(_ t: String, _ c: Color = .secondary) -> some View { Text(t).font(.callout).foregroundStyle(c).fixedSize(horizontal: false, vertical: true) }
     private func date(_ d: Int) -> String {
-        let c = Calendar(identifier: .gregorian), x = DateFormatter(); x.locale = Locale(identifier: "de_DE"); x.dateFormat = "EEE d.M."
+        let c = Calendar(identifier: .gregorian), x = DateFormatter(); x.locale = Lang.locale; x.dateFormat = Lang.dayFormat
         return x.string(from: c.date(byAdding: .day, value: d, to: c.date(from: DateComponents(year: 2024, month: 1, day: 1))!)!)
     }
     @ViewBuilder private func forecast(_ u: Usage) -> some View {
         if let n = u.tomorrow {
-            if n == 0 { Text("Morgen brauchst du wahrscheinlich kein Licht.").font(.title3) } else {
-                Text("Morgen brauchst du wahrscheinlich etwa \(n) %.").font(.title3)
-                note("Meistens leuchtet die Lampe an solchen Tagen etwa \(duration(u.minutes))" + (lamp.modeName(u.mode).map { ", zuletzt mit \($0)" } ?? "") + ".")
-                if !lamp.battery.charging && !lamp.shouldCharge, let k = lamp.daysLeft { note("Der Akku reicht noch für etwa \(k) \(k == 1 ? "solchen Tag" : "solche Tage").") }
+            if n == 0 { Text(tr("Morgen brauchst du wahrscheinlich kein Licht.")).font(.title3) } else {
+                Text(tr("Morgen brauchst du wahrscheinlich etwa {0} %.", n)).font(.title3)
+                note(lamp.modeName(u.mode).map { tr("Meistens leuchtet die Lampe an solchen Tagen etwa {0}, zuletzt mit {1}.", duration(u.minutes), $0) } ?? tr("Meistens leuchtet die Lampe an solchen Tagen etwa {0}.", duration(u.minutes)))
+                if !lamp.battery.charging && !lamp.shouldCharge, let k = lamp.daysLeft { note(k == 1 ? tr("Der Akku reicht noch für etwa {0} solchen Tag.", k) : tr("Der Akku reicht noch für etwa {0} solche Tage.", k)) }
             }
         } else {
-            Text("Die Lampe lernt noch.").font(.title3)
-            note(u.days.isEmpty ? "Benutze sie ein, zwei Tage ganz normal. Dann schätzt sie, wie viel Akku du am nächsten Tag brauchst." : "Montag bis Freitag und das Wochenende lernt sie getrennt. Für morgen fehlt ihr noch ein Beispiel.")
+            Text(tr("Die Lampe lernt noch.")).font(.title3)
+            note(u.days.isEmpty ? tr("Benutze sie ein, zwei Tage ganz normal. Dann schätzt sie, wie viel Akku du am nächsten Tag brauchst.") : tr("Montag bis Freitag und das Wochenende lernt sie getrennt. Für morgen fehlt ihr noch ein Beispiel."))
         }
-        if u.learned < 50 && u.tomorrow != 0 { note("Den Verbrauch schätzt sie noch grob. Nach ein paar Fahrten und einmal Laden wird es genauer.") }
+        if u.learned < 50 && u.tomorrow != 0 { note(tr("Den Verbrauch schätzt sie noch grob. Nach ein paar Fahrten und einmal Laden wird es genauer.")) }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Akku").font(.title2.bold())
-            Text((lamp.battery.percent.map { "etwa \($0) %" } ?? "unbekannt") + (lamp.battery.charging ? ", lädt" : "")).font(.system(size: 34, weight: .semibold)).monospacedDigit()
-            if lamp.shouldCharge { Label("Bitte heute noch laden.", systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(.orange) }
+            Text(tr("Akku")).font(.title2.bold())
+            Text(lamp.batteryText).font(.system(size: 34, weight: .semibold)).monospacedDigit()
+            if lamp.battery.charging, let p = lamp.battery.percent {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: Double(p), total: 100).tint(.green).accessibilityLabel(tr("Akku"))
+                    if let n = lamp.chargedSince { note(tr("Seit dem Auflegen etwa +{0} %.", n)) }
+                }
+            }
+            if lamp.shouldCharge { Label(tr("Bitte heute noch laden."), systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(.orange) }
             if let u = lamp.usage {
                 VStack(alignment: .leading, spacing: 6) { forecast(u) }
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
                 if (lamp.status?.firmware ?? 0) >= 10 { HistoryChart(lamp: lamp) }
-            if !u.days.isEmpty || u.todayMinutes > 0 {
-                    Text("Letzte Tage mit Licht").font(.headline)
+                if !u.days.isEmpty || u.todayMinutes > 0 {
+                    Text(tr("Letzte Tage mit Licht")).font(.headline)
                     Grid(alignment: .leading, horizontalSpacing: 26, verticalSpacing: 6) {
-                        if u.todayMinutes > 0 { GridRow { Text("heute"); Text(duration(u.todayMinutes)); Text("etwa \(u.percent(u.todayLoad)) %"); Text("") } }
+                        if u.todayMinutes > 0 { GridRow { Text(tr("heute")); Text(duration(u.todayMinutes)); Text(tr("etwa {0} %", u.percent(u.todayLoad))); Text("") } }
                         ForEach(Array(u.days.enumerated()), id: \.offset) { _, d in
-                            GridRow { Text(date(d.day)).foregroundStyle(.secondary); Text(duration(d.minutes)); Text("etwa \(u.percent(d.load)) %"); Text(lamp.modeName(d.mode) ?? "anderer Modus").foregroundStyle(.secondary) }
+                            GridRow { Text(date(d.day)).foregroundStyle(.secondary); Text(duration(d.minutes)); Text(tr("etwa {0} %", u.percent(d.load))); Text(lamp.modeName(d.mode) ?? tr("anderer Modus")).foregroundStyle(.secondary) }
                         }
                     }.monospacedDigit()
                 }
             }
             Divider()
-            Text("Ohne App").font(.headline)
-            note("Drück die Taste \((lamp.status?.firmware ?? 10) >= 10 ? "zweimal" : "dreimal") schnell: Alle LEDs blinken schwach, einmal für je 10\u{A0}%. Bei 60\u{A0}% also sechsmal, nach fünf kommt eine kleine Pause.\n\nBlinkt nur der gelbe Ring, solltest du laden: 5-mal nach dem Ausschalten, wenn der Akku nur noch 20\u{A0}% hat oder morgen wahrscheinlich nicht reicht. 3-mal beim Einschalten, wenn er nur noch 20\u{A0}% hat.")
+            Text(tr("Ohne App")).font(.headline)
+            note((lamp.status?.firmware ?? 11) >= 10 ? tr("Drück die Taste zweimal schnell: Alle LEDs blinken schwach, einmal für je 10 %. Bei 60 % also sechsmal, nach fünf kommt eine kleine Pause.") : tr("Drück die Taste dreimal schnell: Alle LEDs blinken schwach, einmal für je 10 %. Bei 60 % also sechsmal, nach fünf kommt eine kleine Pause."))
+            if (lamp.status?.firmware ?? 11) >= 11 { note(tr("Auf dem Ladepad zeigt sie das einmal von selbst. Danach blinkt die kleine LED: rot unter 30 %, gelb unter 80 %, dann grün. Ab 95 % leuchtet sie dauernd grün.")) }
+            note(tr("Blinkt nur der gelbe Ring, solltest du laden: 5-mal nach dem Ausschalten, wenn der Akku nur noch 20 % hat oder morgen wahrscheinlich nicht reicht. 3-mal beim Einschalten, wenn er nur noch 20 % hat."))
         }.onAppear { lamp.readUsage(); lamp.readHistory() }
     }
 }

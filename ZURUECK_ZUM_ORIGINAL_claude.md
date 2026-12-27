@@ -1,102 +1,155 @@
 <!-- #claude -->
-# 🛟 Firefly — IMMER zurück zum Original (Anti-Brick-Garantie)
+# Zurück zur Original-Firmware
 
-> ## ⛔ STOPP (Korrektur 2026-12-27): `gpio_scan_dfu.zip` NICHT flashen
-> Die Scan-Firmware enthält weder Bluetooth noch einen Weg in den DFU-Modus.
-> Bisher war der einzige bestätigte Weg dorthin der Bluetooth-Befehl an die **Original**-Firmware.
-> Eine Tastenkombination ist nur vermutet, nie getestet. Ein intakter Bootloader allein
-> garantiert daher KEINEN Rückweg: Im schlimmsten Fall hilft nur Gerät öffnen + SWD.
-> Der validierte Restore gilt nur, solange die Original-Firmware läuft oder der DFU-Modus aktiv ist.
-> Anderslautende Aussagen in dieser Datei sind überholt.
+**Deutsch** | [English](BACK_TO_ORIGINAL_claude.md)
 
+So kommt die Firmware von Lumos wieder auf die Firefly.
 
-**Validiert am 2026-12-18:** Restore mit nRF Connect erfolgreich durchgeführt,
-Gerät lief danach wieder normal (Firmware V1.26). Dieser Weg funktioniert.
+**Kurz:** Original-Datei besorgen → Lampe in den Update-Modus schalten → Datei mit nRF Connect auf die Lampe laden.
 
----
+> [!WARNING]
+> Eine Garantie gibt es nicht. Lies zuerst, [was geprüft ist und was nicht](#was-geprüft-ist).
 
-## Die 3 goldenen Regeln (so brickst du NIE)
+## Was du brauchst
 
-1. **Nur `application`-DFU flashen** — niemals Bootloader oder SoftDevice.
-   Alle unsere ZIPs enthalten nur `..._application.bin`. Dadurch bleiben
-   **Bootloader + SoftDevice (BLE-Stack) immer erhalten** → es gibt immer einen
-   Weg zurück in den DFU-Modus.
-2. **Vor jedem Flashen den Akku laden** (mind. ~30 %). Ein DFU, das wegen
-   leerem Akku abbricht, ist der einzige unnötige Stress.
-3. **Original-ZIPs nie löschen.** Sie liegen gesichert in
-   `firmware_backup_claude/original_dfu/` (+ `SHA256SUMS.txt`).
+- ein iPhone mit der kostenlosen App **nRF Connect for Mobile** von Nordic Semiconductor
+- die Lampe, gut geladen
+- die Original-Datei (Schritt 1)
 
-Solange du das befolgst, ist ein kaputter Flash **immer reparierbar** — eine
-fehlerhafte eigene App macht das Gerät nur vorübergehend funktionslos, nicht tot.
+## Schritt 1: Original-Datei besorgen
 
----
+Am besten machst du das, **bevor** du zum ersten Mal eine eigene Firmware flashst.
 
-## DEIN Wiederherstellungs-Image
+Die Datei liegt nicht in diesem Repo, weil sie Lumos gehört. Sie steckt in der offiziellen Android-App von Lumos.
+
+### Welche Datei passt?
+
+Notiere vor dem ersten Flashen deine Version: in nRF Connect mit der Lampe (`FFPVT`) verbinden, dann **Device Information → Firmware Revision** ansehen.
+
+Diese Anleitung ist für **V1.26**:
 
 | | |
 |---|---|
-| Datei | `firmware_backup_claude/RESTORE_Firefly_V1.2.6.zip` |
-| = Original | `FireflyPVT_V1.2(6).zip` (entspricht der ab Werk gelesenen FW **V1.26**) |
-| Chip | nRF52810 |
+| Datei | `FireflyPVT_V1.2(6).zip` |
+| Größe | 49971 Bytes |
 | SHA-256 | `083833002c8832432128351e55036be0eb8c4fe9475406a7e11f9fd21d455877` |
-| Inhalt | nur `Chip_nRF52810_application.bin` → **recovery-sicher** |
 
-Alternativen (falls nötig): `FireflyPVT_V2.3(7).zip` (neuste) oder `V1.2(4)`.
+- Steht bei dir eine andere Version? Dann ist hier nicht geprüft, welche Datei passt. Frag am besten den Lumos-Support.
+- Nimm nur Dateien, die mit `FireflyPVT` anfangen. **Nie Dateien von anderen Lumos-Geräten**, zum Beispiel Helmen.
 
----
+### Weg A: vom eigenen Android-Handy
 
-## Restore-Methode (erprobt): nRF Connect for Mobile
+Du brauchst ein Android-Handy, ein USB-Kabel und einen Mac mit `adb` (gehört zu Googles „Android SDK Platform-Tools“).
 
-**App:** „nRF Connect for Mobile" von **Nordic Semiconductor** (iPhone App Store, kostenlos).
-
-1. **ZIP aufs iPhone bringen:** `RESTORE_Firefly_V1.2.6.zip` per **AirDrop** vom Mac
-   senden → auf dem iPhone „In Dateien sichern".
-2. nRF Connect öffnen → Tab **SCANNER**.
-3. In der Liste **FFPVT** suchen → **CONNECT**.
-4. Oben rechts das **DFU-Symbol** (Wölkchen mit Pfeil nach unten) antippen.
-5. **Distribution packet (ZIP)** wählen → `RESTORE_Firefly_V1.2.6.zip` auswählen.
-6. Bestätigen. nRF Connect macht **Reboot in Bootloader + Reconnect + Flash**
-   automatisch mit Fortschrittsbalken. Warten bis „success".
-7. **Kontrolle am Mac:**
+1. Installiere die Lumos-App aus dem Google Play Store.
+2. Schalte auf dem Handy in den Entwickleroptionen **USB-Debugging** ein. Schließ es an den Mac an und erlaube die Verbindung.
+3. Frag im Terminal, wo die App liegt:
    ```bash
-   ./.venv/bin/python ble_inspect_claude.py --name FF
+   adb shell pm path com.lumos.lumostool
    ```
-   → `Firmware Rev` = **V1.26** = erfolgreich zurückgesetzt. ✅
+   Es erscheinen eine oder mehrere Zeilen. Du brauchst die mit `base.apk` am Ende.
+4. Kopiere diese Datei auf den Mac. Setz deinen Pfad ein, ohne das `package:` davor:
+   ```bash
+   adb pull "/data/app/DEIN_PFAD/base.apk" base.apk
+   ```
+5. Hol die Firmware heraus. Die einfachen Anführungszeichen sind wichtig, weil der Name Klammern hat:
+   ```bash
+   unzip -j base.apk 'assets/flutter_assets/assets/dfu/FireflyPVT_V1.2(6).zip'
+   ```
+6. Prüf die Datei:
+   ```bash
+   shasum -a 256 'FireflyPVT_V1.2(6).zip'
+   ```
+   Die lange Zahl muss **genau** so aussehen wie in der Tabelle oben. Wenn nicht: nicht flashen.
+7. Schick die ZIP per AirDrop aufs iPhone und sichere sie in „Dateien“. **Nicht entpacken.**
 
----
+Geprüft wurde das mit der App-Version 6.1.0. In anderen Versionen kann die Datei fehlen. So siehst du, welche da sind:
 
-## Fehlerfälle & Lösungen
+```bash
+unzip -l base.apk 'assets/flutter_assets/assets/dfu/FireflyPVT*'
+```
 
-**„FFPVT taucht nicht im Scanner auf"**
-- Firefly wecken (Taste), näher ans Handy, in der Lumos-App/anderen Geräten trennen
-  (es verbindet nur mit EINEM Gerät gleichzeitig). Akku leer? → laden.
+### Weg B: ohne Android-Handy
 
-**„Blinkt blau und reagiert nicht / hängt im DFU-Modus"**
-- Das blaue Blinken = **Bootloader läuft** = gut. Einfach in nRF Connect erneut
-  scannen; der Bootloader meldet sich (oft namenlos oder als „DfuTarg"). DFU erneut
-  starten und das ZIP wählen. Nie ausschalten mitten im Flash.
+Frag den Lumos-Support nach der Firmware für die Firefly. Ob du sie bekommst, ist nicht sicher.
 
-**„Eigene (Custom-)Firmware drauf, Gerät tut nichts mehr"**
-- Normalfall nach einem fehlerhaften eigenen Build. Bootloader ist intakt →
-  nRF Connect auf, scannen, DFU, `RESTORE_Firefly_V1.2.6.zip` flashen. Zurück bei V1.26.
+Lade die App nicht von fremden APK-Seiten. Dort weißt du nicht, ob jemand die Datei verändert hat.
 
-**„Kommt nicht in den DFU-Modus"**
-- Buttonless-Trigger über die App/Skript schlägt mal fehl. Dann **manuell**: Die meisten
-  Lumos-Geräte gehen über eine Tastenkombination in den Bootloader (z. B. Taste beim
-  Einschalten gedrückt halten). Falls unklar: `dfu_flash_claude.py --address <uuid>`
-  einmal laufen lassen — der `0x01`-Trigger reboot't zuverlässig in den (blau blinkenden)
-  Bootloader; dann sofort in nRF Connect flashen.
+*Für den Besitzer dieses Repos: Die gleiche Datei liegt als Sicherung nur lokal unter `firmware_backup_claude/RESTORE_Firefly_V1.2.6.zip`.*
 
----
+## Schritt 2: Update-Modus einschalten
 
-## Warum ein echter Brick extrem unwahrscheinlich ist
-- Flash-Layout: `[ SoftDevice | APPLICATION @0x1C000 | Bootloader ]`.
-- Unser DFU ersetzt **nur den APPLICATION-Teil**. SoftDevice und Bootloader bleiben.
-- Der Bootloader ist das Programm, das den DFU-Modus bereitstellt — er überschreibt
-  sich nicht selbst. Darum gibt es praktisch immer einen Rückweg.
-- Nur das Flashen eines kaputten **Bootloaders/SoftDevice** könnte bricken — und das
-  tun wir nie (unsere Pakete enthalten so etwas gar nicht).
+Im Update-Modus wartet die Lampe auf eine neue Firmware. Du erkennst ihn daran, dass die kleine LED **blau blinkt**. Das normale Licht geht dann nicht.
 
-**Absolute Notfall-Rückversicherung (nur falls je der Bootloader stirbt):**
-Mit einem SWD-Debugger (J-Link / cheap CMSIS-DAP) + geöffnetem Gerät lässt sich der
-Chip komplett neu beschreiben. Nicht nötig für normales App-Flashen, aber das letzte Netz.
+**Weg 1: mit der Taste** (bei der eigenen Firmware)
+
+1. Halte die Taste gedrückt. Nach etwa 2 Sekunden leuchtet die kleine LED blau. Halte weiter.
+2. Nach etwa 5 Sekunden leuchten **alle Farben** der kleinen LED. Lass los.
+3. Warte ein paar Sekunden. Dann blinkt sie blau.
+
+**Weg 2: mit der Mac-App**
+
+1. Drück die Taste dreimal schnell. Die App verbindet sich.
+2. Klick auf **Lampe → Update-Modus …** und dann auf **Update-Modus starten**.
+3. Die kleine LED blinkt blau.
+
+**Weg 3: wenn nichts reagiert**
+
+1. Nimm die Lampe vom Ladepad.
+2. Halte die Taste gedrückt und leg die Lampe **dabei** aufs Ladepad.
+3. Blinkt die kleine LED blau, kannst du loslassen.
+
+Weg 3 ist mit der Original-Firmware bestätigt. Er hat vermutlich auch nach einer eigenen Test-Firmware geklappt, das ist aber nicht sicher.
+
+## Schritt 3: Original flashen
+
+1. Leg Lampe und iPhone direkt nebeneinander.
+2. Öffne nRF Connect und geh auf **Scanner**.
+3. Such die Lampe. Im Update-Modus steht sie oft **ohne Namen** oder als `DfuTarg` in der Liste. Tipp: Der Eintrag mit dem stärksten Signal ist meistens der richtige.
+4. Tipp auf **Connect**.
+5. Tipp auf das **DFU-Symbol**.
+6. Wähl die ZIP-Datei aus, nicht entpackt.
+7. Starte das Update. Leg das iPhone **bis 100 %** nicht weg und lass die App offen.
+
+Die Lampe startet danach von selbst neu.
+
+## Schritt 4: Prüfen
+
+- [ ] Die Lampe geht mit der Taste normal an.
+- [ ] In nRF Connect heißt sie wieder `FFPVT`.
+- [ ] Unter **Device Information → Firmware Revision** steht `V1.26`.
+- [ ] Die Lumos-App findet die Lampe.
+
+## Schritt 5: Aufräumen
+
+1. iPhone: Einstellungen → Bluetooth → „Firefly“ → **Dieses Gerät ignorieren**.
+2. Apple Watch: Einstellungen → Bluetooth → „Firefly“ ebenfalls entfernen.
+
+Deine eigenen Modi, der Akku-Verlauf und die Kopplungen der eigenen Firmware sind weg.
+
+## Wenn etwas nicht klappt
+
+| Problem | Was du tun kannst |
+|---|---|
+| **Lampe wird nicht gefunden** | Blinkt sie wirklich blau? Näher ans iPhone gehen, Bluetooth aus- und einschalten, neu scannen. Auf Einträge ohne Namen achten. Mac-App und Lumos-App schließen. |
+| **Übertragung bricht ab** | Lampe laden. Blinkt sie noch blau, einfach neu verbinden und noch einmal starten. Sonst zurück zu Schritt 2. |
+| **Blinkt danach weiter blau** | Sie ist noch im Update-Modus, es läuft also keine fertige Firmware. Prüfsumme der Datei kontrollieren und Schritt 3 wiederholen. |
+| **Nichts reagiert** | Erst einige Zeit laden. Dann Weg 3 aus Schritt 2 mehrmals probieren. |
+| **Hilft alles nicht** | Letzter Ausweg: Lampe öffnen und den Chip über ein Kabel (SWD) neu beschreiben. Das ist hier nicht ausprobiert, braucht Spezialgerät und kann die Lampe beschädigen. |
+
+## Was geprüft ist
+
+| | Stand |
+|---|---|
+| V1.26 mit nRF Connect zurückspielen | hat am 18.12.2026 an **einer** Lampe geklappt |
+| Aus eigener Firmware in den Update-Modus springen | funktioniert an der Lampe |
+| Taste halten + Ladepad (Weg 3) | mit Original-Firmware bestätigt, mit eigener nur vermutet |
+| Direkt von Firmware 10 oder 11 zurück zum Original | **noch nicht dokumentiert ausprobiert** |
+
+Das Original-Paket ersetzt nur den Programmteil. Der Bootloader (er macht den Update-Modus) und der Bluetooth-Teil bleiben, wie sie sind. Deshalb kann man nach einem abgebrochenen Update normalerweise neu anfangen.
+
+**Ein Restrisiko bleibt:** Kommt die Lampe nicht mehr in den Update-Modus, hilft nur noch Öffnen und SWD.
+
+## Wieder zur eigenen Firmware
+
+Das geht auch: [Anleitung in der README](README.md#selbst-ausprobieren).

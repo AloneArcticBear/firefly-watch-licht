@@ -135,16 +135,37 @@ func testBattery() {                  // gerechnet und geprueft wird in der Lamp
     print("OK   Modi verschieben: alle 220 Wege, Startmodus wandert mit")
 }
 func check2(_ ok: Bool, _ what: String) { if !ok { print("FEHLER", what); exit(1) } }
+/// Dieselbe Seite in allen Sprachen zeigen; fehlende Uebersetzungen sammeln sich in Lang.missing
+func inAll(_ lamp: Lamp, _ name: String, _ pictures: String?) {
+    guard let p = pictures else { return }
+    for l in Lang.all.map(\.0) where l != "de" { Lang.choice = l; lamp.objectWillChange.send(); snapshot(lamp, p + "/s_\(name)_\(l).png") }
+    Lang.choice = "de"; lamp.objectWillChange.send()
+}
+func testLang() {
+    check(Lang.blocks.allSatisfy { $0.count == 5 && $0.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }, "\(Lang.blocks.count) Texte in 5 Sprachen")
+    check(Lang.map.count == Lang.blocks.count, "kein Text doppelt")
+    for b in Lang.blocks { for t in b { for v in ["{0}", "{1}", "\n\n", "firefly_v11_dfu.zip"] { check2(t.contains(v) == b[0].contains(v), "Platzhalter \(v) in: \(t)") } } }
+    var fest = Mode.channels + Mode.effects + LogLine.names.values; for g in Mode.presets { fest.append(g.0); fest += g.1.map(\.0) }
+    for t in fest { _ = tr(t) }; check(Lang.missing.isEmpty, "Muster, Vorlagen, Ereignisse uebersetzt \(Lang.missing)")
+    let l = Lamp(), d = UserDefaults(suiteName: "firefly.test")!; d.removePersistentDomain(forName: "firefly.test"); l.store = d; l.language = "fr"; check(tr("Fertig") == "Terminé" && tr("Modus {0}", 3) == "Mode 3", "umschalten")
+    Lang.choice = ""; let n = Lamp(); n.store = d; check(n.language == "fr" && Lang.current == "fr", "Sprache bleibt gemerkt"); d.removePersistentDomain(forName: "firefly.test")
+}
+func testHeard() {
+    let ok: [UInt8] = [0xFF, 0xFF, 0x46, 0x46, 0x4C, 0x59, 50, 1]
+    check(BLELink.charge(Data(ok)) == 50 && BLELink.charge(nil) == nil && BLELink.charge(Data(ok.dropLast())) == nil, "Lade-Durchsage lesen")
+    for i in [0, 1, 2, 5, 6, 7] { var b = ok; b[i] = 200; check(BLELink.charge(Data(b)) == nil, "falsches Byte \(i) abgelehnt") }
+    let l = Lamp(); l.hear(50); check(l.heard == 50 && l.phase != .ready, "Stand ohne Verbindung gemerkt")
+}
 func test(_ a: [String], pictures: String?) {
     let lamp = Lamp(), sim = SimLink(lamp, a), cal = FakeCalendar(); lamp.link = sim; lamp.source = cal
-    if let p = pictures { snapshot(Lamp(), p + "/1_verbinden.png") }
+    if let p = pictures { snapshot(Lamp(), p + "/1_verbinden.png") }; inAll(Lamp(), "verbinden", pictures); let hl = Lamp(); hl.hear(50); if let p = pictures { snapshot(hl, p + "/18_durchsage.png") }; inAll(hl, "durchsage", pictures)
     until("verbunden, Einstellungen und Akku gelesen") { lamp.saved != nil && lamp.status != nil && !lamp.log.isEmpty && lamp.battery.percent == 95 }
     guard lamp.edited.count == 1, lamp.edited.modes[0].level == [20, 0, 0, 20, 0] else { print("FEHLER Grundeinstellung"); exit(1) }
     for v in stride(from: 0, through: 100, by: 5) { lamp.edited.modes[0].level[0] = v }
     until("Regler schnell gezogen, Lampe zeigt den letzten Wert") { sim.duty == "100,0,0,20,0" }
     lamp.addMode(); lamp.edited.modes[1] = Mode(level: [30, 80, 80, 15, 90], fx: [0, 0, 0, 0, 0], speed: 10)
     until("Rot begrenzt auf 40 %, gelber Ring auf 20 %") { sim.duty == "30,40,40,15,20" }
-    if let p = pictures { snapshot(lamp, p + "/2_modus.png"); snapshot(lamp, p + "/3_modus_dunkel.png", dark: true) }
+    if let p = pictures { snapshot(lamp, p + "/2_modus.png"); snapshot(lamp, p + "/3_modus_dunkel.png", dark: true) }; inAll(lamp, "modus", pictures)
     if let p = pictures { lamp.edited.modes[1] = Mode.presets[0].1[0].1; snapshot(lamp, p + "/8_studie.png"); lamp.edited.modes[1] = Mode.presets[2].1[1].1; snapshot(lamp, p + "/9_lauflicht.png") }
     // Jedes Muster mit eigenem Tempo und Versatz: Bild und Lampe muessen Schritt fuer Schritt gleich sein
     var steps = 0
@@ -192,7 +213,7 @@ func test(_ a: [String], pictures: String?) {
     if let p = pictures { lamp.edited.trigger = 1; lamp.selected = 10; snapshot(lamp, p + "/4_allgemein.png"); lamp.edited.trigger = 0; lamp.selected = 11; lamp.readLog(); until("Protokoll") { lamp.log.contains { $0.text == "Einstellungen gespeichert" } }; snapshot(lamp, p + "/5_lampe.png") }
     // Kalender: auswaehlen, speichern, auf der Lampe nachsehen
     lamp.selected = 10; lamp.edited.trigger = 1; lamp.listen = 2; until("Kalender erlaubt, Schule gefunden") { lamp.rule.title == "Schule" && lamp.plan != nil && lamp.edited.days == 0 }
-    lamp.rule.freeDays = false; if let p = pictures { snapshot(lamp, p + "/7_kalender.png") }
+    lamp.rule.freeDays = false; if let p = pictures { snapshot(lamp, p + "/7_kalender.png") }; inAll(lamp, "kalender", pictures); lamp.selected = 11; inAll(lamp, "lampe", pictures); lamp.selected = 10
     let r = lamp.rule; lamp.save(); until("Kalender-Plan gespeichert") { !lamp.saving && !lamp.failed && !lamp.changed && lamp.savedRule == r && lamp.message.hasPrefix("Gespeichert") && lamp.status!.planDays >= 41 }
     sim.put("P"); until("Plan gelesen") { !sim.planLine.isEmpty }
     func same(_ line: String) -> Bool {
@@ -217,12 +238,15 @@ func test(_ a: [String], pictures: String?) {
     let u = lamp.usage!; check(u.days.allSatisfy { abs($0.minutes - 60) <= 1 && abs($0.load - 40) < 0.5 && lamp.modeName($0.mode) == "Modus 1" } && (5...8).contains(u.tomorrow ?? 0) && abs(u.minutes - 60) <= 1, "gelernt: jeden Tag 1 h mit Modus 1, morgen \(u.tomorrow ?? -1) %")
     lamp.readHistory(); until("Akku-Kurve gelesen") { lamp.history.count == 169 }
     check(zip(lamp.history, lamp.history.dropFirst()).allSatisfy { $0.date >= $1.date && $0.percent <= $1.percent + 2 } && (38...44).contains(lamp.history[0].percent) && lamp.history.last!.percent > 75, "Kurve faellt von \(lamp.history.last!.percent) auf \(lamp.history[0].percent) %")
-    until("Akku noch gut") { !lamp.shouldCharge }; if let p = pictures { snapshot(lamp, p + "/12_akku.png") }
+    until("Akku noch gut") { !lamp.shouldCharge }; if let p = pictures { snapshot(lamp, p + "/12_akku.png") }; inAll(lamp, "akku", pictures)
     if let p = pictures {                             // erfundene Woche mit Laden, nur fuer das Bild
         let week = { for s in 0..<2 { var b = Array("BAT1".utf8) + [UInt8(s), 168, 20, 58, 0, 0, 0, 0]; for i in 0..<84 { let k = i + s * 84, v = k < 90 ? 58 + k * 4 / 10 : k < 94 ? 94 - (k - 90) * 18 : 24 + (k - 94) / 2; b.append(UInt8(v) | (k >= 90 && k < 94 ? 128 : 0)) }; lamp.got(5, b) } }
         lamp.hover = Date() - 50 * 3600; snapshot(lamp, p + "/15_kurve.png", fill: week); snapshot(lamp, p + "/16_kurve_dunkel.png", dark: true, fill: week); lamp.hover = nil
     }
     sim.put("U 748"); sim.put("J 20"); for _ in 0..<8 { sim.put("J 11") }; until("Akku fast leer: Hinweis") { lamp.shouldCharge && (lamp.battery.percent ?? 99) <= 20 }; if let p = pictures { snapshot(lamp, p + "/13_akku_leer.png", dark: true) }; sim.put("U 850"); for _ in 0..<8 { sim.put("J 11") }
+    sim.put("C 1"); sim.put("U \(790 + 22)"); sim.put("J 11"); sim.put("J 11"); until("Laden wird erkannt") { lamp.battery.charging }
+    lamp.readHistory(); until("geladen seit dem Auflegen") { (lamp.chargedSince ?? 0) >= 10 }; print("     +\(lamp.chargedSince!) %, Stand \(lamp.battery.percent!) %")
+    if let p = pictures { lamp.selected = 12; snapshot(lamp, p + "/17_laden.png") }; inAll(lamp, "laden", pictures); sim.put("C 0"); sim.put("U 790"); sim.put("J 11"); until("Laden vorbei") { !lamp.battery.charging && lamp.chargedSince == nil }
     lamp.readLog(); until("Protokoll wieder da") { lamp.log.contains { $0.text == "Befehl: Licht aus" || $0.text == "Licht aus" || $0.text == "Einstellungen gespeichert" } }
     lamp.reset(); until("Grundeinstellung") { lamp.saved?.count == 1 && !lamp.changed }
     lamp.forget(); until("Kopplungen geloescht") { lamp.message.hasPrefix("Kopplungen") }
@@ -235,6 +259,7 @@ func test(_ a: [String], pictures: String?) {
     if let p = pictures { snapshot(lamp, p + "/14_ganz_aus.png") }
     sim.put("J 86400"); sim.put("M"); until("nach einem Tag wieder verbunden") { lamp.phase == .ready && lamp.saved?.trigger == 1 && lamp.goodbye.isEmpty && lamp.status != nil }; lamp.readLog(); until("Ganz aus steht im Protokoll") { lamp.log.contains { $0.text == "Ganz ausgeschaltet" } }
     lamp.update(); until("Update-Modus erreicht", 15) { sim.events.contains("B") }
+    check(Lang.missing.isEmpty, "alle gezeigten Texte uebersetzt \(Lang.missing)")
     sim.proc.terminate(); print("ALLE OK")
 }
 func testMouse(_ picture: String?) {   // ohne Simulator: Liste mit vier Modi, Zeilen ziehen und anklicken
@@ -270,7 +295,10 @@ struct Icon: View {
     static func main() {
         let a = Array(CommandLine.arguments.dropFirst())
         MainActor.assumeIsolated {
+            if a.first?.hasPrefix("--") == true { Lang.choice = "de" }
             switch a.first {
+            case "--test-sprachen": testLang()
+            case "--test-durchsage": testHeard()
             case "--test-plan": testPlan(); testBattery()
             case "--test": _ = NSApplication.shared; test(Array(a[1...3]), pictures: a.count > 4 ? a[4] : nil)
             case "--test-maus": _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory); testMouse(a.count > 1 ? a[1] : nil)
