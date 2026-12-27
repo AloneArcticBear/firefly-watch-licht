@@ -5,6 +5,8 @@
 
 Das Projekt besteht aus einer eigenen Firmware für das Fahrradlicht *Lumos Firefly* und einer Mac-App zum Einstellen.
 
+**[⬇️ Fertige Firmware und Mac-App herunterladen](https://github.com/AloneArcticBear/firefly-watch-licht/releases/latest)**
+
 ![Mac-App: einen Licht-Modus einstellen](bilder_claude/modus.png)
 
 > [!WARNING]
@@ -61,10 +63,10 @@ Die Mac-App braucht man nur zum Einstellen. Danach läuft alles ohne Mac.
 **Vorher:** Besorg dir die Original-Firmware. Sie liegt hier nicht bei, weil sie Lumos gehört. Ohne sie kommst du nicht zurück zum Original.
 
 1. Lampe laden.
-2. [`firefly_v10_dfu.zip`](custom_fw_claude/firefly_v10/firefly_v10_dfu.zip) aufs iPhone laden.
+2. `firefly_v10_dfu.zip` aus dem [Release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/latest) aufs iPhone laden.
 3. In nRF Connect mit der Lampe verbinden (sie heißt `FFPVT`), auf das DFU-Symbol tippen und die Datei auswählen.
 4. Taste einmal kurz drücken. Das Licht muss angehen.
-5. Mac-App bauen und die entstandene `Firefly_10.app` öffnen. Nötig sind Apples Command Line Tools, kein Xcode:
+5. `Firefly-Mac-App-1.8.zip` aus dem [Release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/latest) laden, entpacken und `Firefly_10.app` öffnen (Mac mit Apple-Chip). macOS blockiert den ersten Start: Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“. Oder selbst bauen, dafür reichen Apples Command Line Tools:
    ```bash
    cd mac_app_claude && ./app_bauen.sh
    ```
