@@ -265,3 +265,38 @@ Taste P0.07 und led_step v2 funktionieren am Gerät.
 - App: fünf Sprachen (Texte.swift, Prüfung `--test-sprachen`), Ladebalken, Durchsage lesen (`--test-durchsage`).
 - Nicht im Batterien-Widget vom iPhone: Dafür müsste die Lampe verbunden sein und den Akkudienst 180F als echten Dienst anbieten. Nicht gebaut, nicht geprüft.
 - Nur im Simulator geprüft. Offen: alles auf der echten Lampe, vor allem Ladepin, Farben und ob die Lampe eine eigene Lade-LED hat.
+
+## Firmware 12 und App 1.11 (`firefly_v12/`, `Firefly_1.11.app`)
+- Zip SHA-256 943bf35f8d4f326cb4db5621ef9da8d2830ee1fc73b34d71c7469e96dc7b6bb7, CRC 0xFB8E, 14916 Bytes.
+- Akkudienst 180F (2A19 lesen + melden, offen) und Geräteinfos 180A (Modell, Firmware) hinter den alten Diensten. Lassen sie sich nicht anlegen, läuft alles andere ohne sie weiter.
+- Auslöser Uhr: Die Lampe wechselt nur auf dem Ladepad in die iPhone-Rolle (eigene Adresse, eigener Kopplungsplatz). Licht, Training, Einstell-Modus, Ganz-aus und 2 min nach der Taste gehen vor. Mitteilungen werden dann nicht gelesen. Auslöser iPhone: Akku dauernd lesbar.
+- Die Lade-Durchsage ist jetzt verbindbar: Werbung mit 180F und ANCS-Suche, Name und Herstellerdaten in der Scan-Antwort. Ist das iPhone verbunden, gibt es keine Durchsage.
+- Eine gültige Kopplung lässt sich nur nach einem Tastendruck ersetzen (auf dem Pad 2 bis 6 min danach). Das Abo des iPhones wird im RAM gemerkt und beim Wiederverbinden eingesetzt.
+- Bei der unabhängigen Prüfung gefunden und behoben: alte Mitteilung aus der Ruhezeit konnte später Licht einschalten; Kopplung war ohne Taste ersetzbar; kurz abgenommen und wieder aufgelegt sperrte die Anzeige bis zu 1 h (jetzt Sperre nur unter 4 s, 10 min).
+- Vorbild: Die PineTime (InfiniTime, kein HID) erschien mit Akkudienst und ANCS-Kopplung im Batterien-Widget (Apple Developer Forums, Thread 799176, ein Erfahrungsbericht). Apple garantiert das nirgends, soweit gefunden.
+- Bekannt: Nach ganz leerem Akku ohne Tastendruck geht die Lampe nach 60 min in den Update-Modus (Sicherheitsregel seit früher).
+- **Auf der echten Lampe bestätigt (2026-12-27):** Ladepin wird erkannt, Mac-App verbindet sich, iPhone koppelt und zeigt den Akkustand.
+- Stolperstein beim ersten Versuch: Die alte iPhone-Kopplung war noch in der Lampe, ohne Tastendruck kam "Fremdes Gerät abgelehnt". Lösung: 2-mal drücken, 2 min auf dem Pad warten, dann koppeln. Das iPhone zeigt in den Einstellungen nur "Firefly" ohne Prozent.
+- Offen: ob sich das iPhone auf dem Pad jedes Mal von selbst verbindet, die Farben der kleinen LED, Training mit Firmware 12.
+
+## Firmware 13 und App 1.12 (`firefly_v13/`, `Firefly_1.12.app`): Knopf "iPhone koppeln"
+- Zip SHA-256 aac4843bf19712878c975b7c85f0b626380c51d42936817becc73a59f8900b7b, CRC 0x129A, 15132 Bytes.
+- Befehl 0x37 (1 Byte): Die Lampe verlässt den Einstell-Modus und nimmt 3 min lang ein neues iPhone an, mit und ohne Ladepad, auch in der Ruhezeit. Kleine LED blinkt violett, grün heißt gekoppelt. Danach 20 s Zeit zum Akku-Lesen, dann wieder Uhr (auf dem Pad bleibt das iPhone verbunden).
+- `may_pair()` ist die einzige Regel, wer koppeln darf. Nach dem Knopf gilt das Zeitfenster der Taste nicht mehr. Die Taste bricht ab. Wer kurz vor Schluss verbunden hat, darf zu Ende koppeln (höchstens 245 s).
+- Durch Tests und die unabhängige Prüfung gefunden und behoben: altes Tasten-Fenster blieb nach dem Knopf offen; ein schon bekanntes iPhone galt als "neu gekoppelt" und schloss das Fenster; grün schon vor dem Speichern der Kopplung; Trennung mitten im Koppeln bei 180 s.
+- Bekannt: Ist ein altes gekoppeltes iPhone in der Nähe verbunden, belegt es den einzigen Platz. Dort Bluetooth ausschalten.
+- Nur im Simulator geprüft, noch nicht auf der Lampe.
+
+## Firmware 14 und App 1.13 (`firefly_v14/`, `Firefly_1.13.app`): Akku-Reserve und Fahrten-Liste
+- Zip SHA-256 6bfda4143bf6d916d074d7793a21171fdcc32a6c1a5b60853e94e8c1bc62bfc3, CRC 0xE4B4, 16292 Bytes. Enthält alles aus Firmware 13 (die wurde nie geflasht).
+- **Akku-Reserve** (`dim_aim`, `dim_tick`): alle 10 s Median der letzten 5 Messwerte unter Licht. Ab 30 % wird mit gelerntem Verbrauch und mittlerer Helligkeit des Musters gerechnet, wie lange es bis zur Abschaltung (Messwert 730, etwa 5 %) reicht. Unter 1 h wird gedimmt, höchstens auf 30 % der Einstellung, 1 Punkt alle 2 s. Zweimal hintereinander höchstens 730 (und der Median bestätigt es): 4 Punkte je Sekunde. Abgeschaltet wird erst, wenn auf 30 % gedimmt ist.
+- Während der Fahrt wird es nur wieder heller, wenn der Akku doch über 60 % hat. Neu gerechnet wird beim Einschalten, beim Moduswechsel und beim Laden. Vorschau und Akku-Anzeige sind nie gedimmt.
+- Akku-Modell (`reserve_claude.c`, 25 Fälle): Ab dem ersten Dimmen hält das Licht etwa doppelt so lange wie ohne Reserve oder länger (kleinster Faktor 1,97). Mit einer Akku-Kurve, die am Ende steil abfällt, waren es in der unabhängigen Prüfung im Mittel 25 statt 12 min. Das ist gerechnet, nicht an der Lampe gemessen.
+- **Fahrten** (`ride_t`, 8 Bytes, 66 Stück): hinter dem bisherigen Speicher auf Seite 0x27000, eigene Prüfsumme. Die ersten 256 Bytes sind unverändert, Einstellungen und Kopplungen überleben das Update und den Weg zurück zu Firmware 12.
+- Lesen: Befehl 0x35 mit 4 bis 9, dann Merkmal 0005: "RID1", Seite, 66, 11, 0, 11 Fahrten (Tag seit 1.1.2024, Minute und Marken, Minuten mit Licht, Last in 0,1 %h). Marken: 0x800 Uhr, 0x1000 gedimmt, 0x2000 noch ohne Uhrzeit.
+- Pausen bis 5 min gehören zur selben Fahrt, unter 3 min Licht zählt nicht, Licht vom Mac auch nicht. Ohne Uhrzeit wird beim nächsten Verbinden nachgetragen, nach einem Neustart bleibt die Zeit unbekannt.
+- Protokoll-Eintrag 23: "Akku knapp, Licht wird dunkler".
+- Bei der unabhängigen Prüfung gefunden und behoben: zwei falsche Messwerte dimmten bei gutem Akku für die ganze Fahrt; ständiges Aus und An verhinderte das Abschalten bei leerem Akku; eine helle Vorschau vom Mac dimmte das Licht dahinter.
+- Bekannt: Wird die Taste gleich nach einer Fahrt 5 s gehalten (Update-Modus), fehlt diese Fahrt in der Liste. Absichtlich so, der Rückweg soll einfach bleiben.
+- 28 absichtlich eingebaute Fehler werden von den Tests alle gefunden. Über 30 % Akku verhält sich 14 im Zufalls-Vergleich genau wie 13.
+- **Läuft auf der echten Lampe** (Nutzer meldet am 2026-12-27: "hat geklappt"). Offen: Akku-Reserve (Akku war noch voll), Knopf "iPhone koppeln" nicht einzeln abgefragt, Standby-Verbrauch.

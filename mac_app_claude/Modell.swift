@@ -1,4 +1,4 @@
-//#claude  Firefly einstellen: Datenformat und Ablauf (passt zu custom_fw_claude/firefly_v11/main.c)
+//#claude  Firefly einstellen: Datenformat und Ablauf (passt zu custom_fw_claude/firefly_v14/main.c)
 import Foundation
 import Combine
 
@@ -134,7 +134,7 @@ struct LogLine: Identifiable, Equatable {
         6: "Uhr nutzt den Sensor", 7: "Uhr nutzt den Sensor nicht mehr", 8: "Befehl: Licht an", 9: "Befehl: Licht aus", 10: "Taste gedrückt",
         11: "Einstell-Modus an", 12: "Einstell-Modus aus", 13: "Fremdes Gerät abgelehnt", 14: "Akku leer, Licht aus", 15: "Automatisch ausgeschaltet", 16: "Einstellungen gespeichert",
         17: "Ruhezeit beginnt", 18: "Lampe hört wieder zu", 19: "Kalender-Plan bekommen",
-        20: "Akku-Stand gezeigt", 21: "Akku-Warnung gezeigt", 22: "Ganz ausgeschaltet"]
+        20: "Akku-Stand gezeigt", 21: "Akku-Warnung gezeigt", 22: "Ganz ausgeschaltet", 23: "Akku knapp, Licht wird dunkler"]
     static func parse(_ d: [UInt8]) -> [LogLine] {
         stride(from: 0, to: d.count - 3, by: 4).compactMap { i in
             let v = (0..<4).reduce(0) { $0 | Int(d[i + $1]) << (8 * $1) }
@@ -194,6 +194,7 @@ final class Lamp: ObservableObject {
     @Published var failed = false
     @Published private(set) var saving = false
     @Published var goodbye = ""
+    @Published var pairing = false                  // zeigt nach dem Knopf die Schritte am iPhone
     @Published private(set) var oldFirmware = false
     @Published var language = Lang.choice { didSet { Lang.choice = language; store?.set(language, forKey: "sprache"); if !failed { message = "" } } }
     /// Lade-Durchsage: Akkustand ohne Verbindung (ab Firmware 11)
@@ -218,6 +219,7 @@ final class Lamp: ObservableObject {
     private var sentRule = PlanRule(), greeted = false, moving = false
     @Published private(set) var usage: Usage?
     @Published private(set) var history: [BatteryHistory.Point] = []      // neuester zuerst
+    @Published private(set) var rides: [Ride] = []                        // neueste zuerst
     @Published var hover: Date?       // Maus ueber der Kurve
     struct Drag: Equatable { var start: Int, at: Int, offset = 0.0 }
     @Published private(set) var drag: Drag?          // dieser Modus wird gerade verschoben
@@ -291,10 +293,14 @@ final class Lamp: ObservableObject {
     /// Ganz aus: die Lampe trennt sich und funkt nicht mehr, bis die Taste gedrueckt wird
     var canSleep: Bool { (status?.firmware ?? 0) >= 9 && !saving && !changed }
     func sleep() { goodbye = tr("Die Lampe ist ganz aus. Ein Druck auf die Taste schaltet sie wieder ein."); send([0x36]) }
+    /// Knopf "iPhone koppeln" (ab Firmware 13): die Lampe trennt sich und nimmt 3 min lang ein neues iPhone an
+    var hasPair: Bool { (status?.firmware ?? 0) >= 13 }
+    var canPair: Bool { hasPair && !saving && !changed }
+    func pair() { guard phase == .ready, canPair else { return }; goodbye = ""; pairing = true; send([0x37]) }
     func readLog() { ask(0) }
     func readUsage() { ask(1) }
     func readHistory() { if (status?.firmware ?? 0) >= 10 { ask(2); ask(3) } }
-    private func ask(_ what: UInt8) { if !queue.contains([0x35, what]) && current != [0x35, what] { send([0x35, what]) } }
+    func ask(_ what: UInt8) { if !queue.contains([0x35, what]) && current != [0x35, what] { send([0x35, what]) } }
 
     // Befehle einzeln senden; bei wichtigen auch auf die Antwort der Lampe warten
     private func send(_ d: [UInt8]) { guard phase == .ready else { return }; queue.append(d); pump() }
@@ -313,7 +319,7 @@ final class Lamp: ObservableObject {
     private func fail(_ t: String) { saving = false; verify = nil; say(t, bad: true) }
 
     // Rueckmeldungen der Verbindung
-    func connected() { phase = .ready; goodbye = ""; say(""); clock.reset(); shown = nil; greeted = false; usage = nil; history = []; drag = nil; battery.reset(); link?.read(4); link?.read(5) }
+    func connected() { phase = .ready; goodbye = ""; pairing = false; say(""); clock.reset(); shown = nil; greeted = false; usage = nil; history = []; rides = []; drag = nil; battery.reset(); link?.read(4); link?.read(5) }
     func lost() {
         queue = []; current = nil; waitStatus = false; stamp += 1; status = nil; drag = nil; loaded = false; oldFirmware = false
         if saving { fail(tr("Verbindung beim Speichern verloren. Bitte noch einmal speichern.")) }
@@ -362,7 +368,8 @@ final class Lamp: ObservableObject {
             if first && live { showPreview() }
         case 5:
             if let u = Usage(d) { usage = u } else if let h = BatteryHistory(d, now: Date()) { history = h.page == 0 ? h.points : history.filter { $0.id <= 84 } + h.points }
-            else if d.starts(with: Array("BAT1".utf8)) {} else { log = LogLine.parse(d) }
+            else if let r = Ride.parse(d) { rides = rides.filter { $0.id < r.page * Ride.perPage } + r.rides }
+            else if d.starts(with: Array("BAT1".utf8)) || d.starts(with: Array("RID1".utf8)) {} else { log = LogLine.parse(d) }
         default: break
         }
     }

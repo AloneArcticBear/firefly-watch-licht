@@ -33,6 +33,8 @@ extension Lamp {
         guard battery.charging, let now = status?.battery, let first = history.first, first.charging, let old = history.first(where: { !$0.charging }), now > old.percent else { return nil }
         return now - old.percent
     }
+    /// Ab Firmware 12 meldet die Lampe ihren Akku ans gekoppelte iPhone
+    var phoneBattery: Bool { (status?.firmware ?? 0) >= 12 }
     var daysLeft: Int? {
         guard let p = status?.battery, let n = usage?.tomorrow, n > 0 else { return nil }
         return max(0, (p - 10) / n)
@@ -92,6 +94,23 @@ struct BatteryView: View {
             note((lamp.status?.firmware ?? 11) >= 10 ? tr("Drück die Taste zweimal schnell: Alle LEDs blinken schwach, einmal für je 10 %. Bei 60 % also sechsmal, nach fünf kommt eine kleine Pause.") : tr("Drück die Taste dreimal schnell: Alle LEDs blinken schwach, einmal für je 10 %. Bei 60 % also sechsmal, nach fünf kommt eine kleine Pause."))
             if (lamp.status?.firmware ?? 11) >= 11 { note(tr("Auf dem Ladepad zeigt sie das einmal von selbst. Danach blinkt die kleine LED: rot unter 30 %, gelb unter 80 %, dann grün. Ab 95 % leuchtet sie dauernd grün.")) }
             note(tr("Blinkt nur der gelbe Ring, solltest du laden: 5-mal nach dem Ausschalten, wenn der Akku nur noch 20 % hat oder morgen wahrscheinlich nicht reicht. 3-mal beim Einschalten, wenn er nur noch 20 % hat."))
+            if lamp.hasRides { note(tr("Wird der Akku unterwegs knapp, macht die Lampe das Licht langsam dunkler, höchstens bis auf 30 %. So geht es nicht plötzlich aus und hält länger.")) }
+            if lamp.phoneBattery {
+                Divider()
+                Text(tr("Akku auf dem iPhone")).font(.headline)
+                if lamp.hasPair {
+                    note(tr("Einmal koppeln: Steht „Firefly“ auf dem iPhone schon unter Einstellungen → Bluetooth? Tippe dort zuerst auf das (i) und dann auf „Dieses Gerät ignorieren“. Klicke danach hier auf den Knopf, dann zeigt dir die App die nächsten Schritte."))
+                    HStack(alignment: .firstTextBaseline, spacing: 14) {
+                        Button(tr("iPhone koppeln")) { lamp.pair() }.buttonStyle(.borderedProminent).disabled(!lamp.canPair)
+                        if lamp.changed { note(tr("Speichere zuerst deine Änderungen.")) }
+                    }
+                } else {
+                    note(tr("Einmal koppeln: Klicke zuerst unten auf „Fertig“.\n1. Öffne auf dem iPhone Einstellungen → Bluetooth. Steht dort schon „Firefly“? Tippe auf das (i) und dann auf „Dieses Gerät ignorieren“.\n2. Drück die Taste an der Lampe zweimal schnell. Sie blinkt den Akkustand.\n3. Leg die Lampe aufs Ladepad und warte 2 Minuten. So lange gehört sie noch der Uhr. Drück dabei nichts mehr.\n4. Tippe in den nächsten 4 Minuten unter „Andere Geräte“ auf „Firefly“ und bestätige „Koppeln“. Zu spät? Fang wieder bei Schritt 2 an."))
+                }
+                note(tr("Danach verbindet sich das iPhone auf dem Ladepad normalerweise von selbst. Wenn nicht, tippe die Lampe in den Bluetooth-Einstellungen an."))
+                if lamp.saved?.trigger == 1 { note(tr("Weil die Lampe auf die Uhr hört, verbindet sie sich nur auf dem Ladepad mit dem iPhone.")) }
+                note(tr("Der Akku soll dann in den Bluetooth-Einstellungen und im Batterien-Widget stehen. An einem iPhone hat die Anzeige schon geklappt. Ein Ladesymbol erscheint vielleicht nicht."))
+            }
         }.onAppear { lamp.readUsage(); lamp.readHistory() }
     }
 }

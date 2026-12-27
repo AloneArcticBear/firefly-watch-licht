@@ -61,9 +61,9 @@ func until(_ what: String, _ sec: Double = 8, _ ok: () -> Bool) {
     print(ok() ? "OK  " : "FEHLER", what)
     if !ok() { exit(1) }
 }
-func snapshot(_ lamp: Lamp, _ file: String, dark: Bool = false, fill: (() -> Void)? = nil) {
-    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 660), styleMask: [.titled], backing: .buffered, defer: false)
-    let v = NSHostingView(rootView: MainView(lamp: lamp).frame(width: 820, height: 660).background(Color(nsColor: .windowBackgroundColor)))
+func snapshot(_ lamp: Lamp, _ file: String, dark: Bool = false, height: CGFloat = 660, fill: (() -> Void)? = nil) {
+    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: height), styleMask: [.titled], backing: .buffered, defer: false)
+    let v = NSHostingView(rootView: MainView(lamp: lamp).frame(width: 820, height: height).background(Color(nsColor: .windowBackgroundColor)))
     w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); w.contentView = v; v.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date().addingTimeInterval(0.4))
     if let f = fill { RunLoop.main.run(until: Date().addingTimeInterval(1.5)); f(); RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
@@ -144,7 +144,7 @@ func inAll(_ lamp: Lamp, _ name: String, _ pictures: String?) {
 func testLang() {
     check(Lang.blocks.allSatisfy { $0.count == 5 && $0.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }, "\(Lang.blocks.count) Texte in 5 Sprachen")
     check(Lang.map.count == Lang.blocks.count, "kein Text doppelt")
-    for b in Lang.blocks { for t in b { for v in ["{0}", "{1}", "\n\n", "firefly_v11_dfu.zip"] { check2(t.contains(v) == b[0].contains(v), "Platzhalter \(v) in: \(t)") } } }
+    for b in Lang.blocks { for t in b { for v in ["{0}", "{1}", "\n\n", "firefly_v14_dfu.zip"] { check2(t.contains(v) == b[0].contains(v), "Platzhalter \(v) in: \(t)") } } }
     var fest = Mode.channels + Mode.effects + LogLine.names.values; for g in Mode.presets { fest.append(g.0); fest += g.1.map(\.0) }
     for t in fest { _ = tr(t) }; check(Lang.missing.isEmpty, "Muster, Vorlagen, Ereignisse uebersetzt \(Lang.missing)")
     let l = Lamp(), d = UserDefaults(suiteName: "firefly.test")!; d.removePersistentDomain(forName: "firefly.test"); l.store = d; l.language = "fr"; check(tr("Fertig") == "Terminé" && tr("Modus {0}", 3) == "Mode 3", "umschalten")
@@ -156,11 +156,49 @@ func testHeard() {
     for i in [0, 1, 2, 5, 6, 7] { var b = ok; b[i] = 200; check(BLELink.charge(Data(b)) == nil, "falsches Byte \(i) abgelehnt") }
     let l = Lamp(); l.hear(50); check(l.heard == 50 && l.phase != .ready, "Stand ohne Verbindung gemerkt")
 }
-func test(_ a: [String], pictures: String?) {
+/// Hinweis zum iPhone auf der Akku-Seite: erst ab Firmware 12, ohne Simulator
+func testPhone(_ pictures: String?) {
+    for f in 8...14 { for t in 0...1 {
+        let l = Lamp(); l.live = false; l.phase = .ready; var c = Config(); c.trigger = t; l.got(4, c.bytes)
+        l.got(3, [1, UInt8(f), 62, 8] + [UInt8](repeating: 0, count: 10)); l.selected = 12
+        check(l.saved?.trigger == t && l.phoneBattery == (f >= 12) && l.canPair == (f >= 13), "Firmware \(f), Ausloeser \(t): Hinweis \(l.phoneBattery ? "da" : "nicht da")")
+        if let p = pictures, f >= 12 || (f == 11 && t == 1) { for x in Lang.all.map(\.0) { Lang.choice = x; snapshot(l, p + "/iphone_\(f)_\(t)_\(x).png", height: 820) }; Lang.choice = "de" }
+    } }
+    let l = Lamp(); l.live = false; l.phase = .ready; l.got(4, Config().bytes); l.got(3, [1, 13, 62, 8] + [UInt8](repeating: 0, count: 10)); l.edited.trigger ^= 1
+    check(!l.canPair && l.hasPair, "erst speichern, dann koppeln"); l.pair(); check(!l.pairing, "Knopf bleibt aus"); l.edited.trigger ^= 1
+    if let p = pictures { l.selected = 11; snapshot(l, p + "/lampe_de.png"); l.pairing = true; l.phase = .searching; for x in Lang.all.map(\.0) { Lang.choice = x; snapshot(l, p + "/koppeln_\(x).png") }; Lang.choice = "de" }
+    check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)")
+}
+/// Fahrten-Liste mit erfundenen Daten, ohne Simulator
+func testRides(_ pictures: String?) {
+    let c = Calendar(identifier: .gregorian), heute = c.dateComponents([.day], from: c.date(from: DateComponents(year: 2024, month: 1, day: 1))!, to: c.startOfDay(for: Date())).day!
+    func page(_ p: Int, _ r: [(Int, Int, Int, Int)]) -> [UInt8] {
+        var d = Array("RID1".utf8) + [UInt8(p), 66, 11, 0]
+        for x in r { for v in [x.0, x.1, x.2, x.3] { d += [UInt8(v & 255), UInt8(v >> 8)] } }
+        return d + [UInt8](repeating: 0, count: 96 - d.count)
+    }
+    let l = Lamp(); l.live = false; l.phase = .ready; var k = Config(); k.count = 2; k.modes[0].level = [20, 0, 0, 20, 0]; k.modes[1].level = [0, 40, 40, 20, 0]; l.got(4, k.bytes); l.selected = 13
+    l.got(3, [1, 13, 62, 8] + [UInt8](repeating: 0, count: 10)); check(!l.hasRides, "erst ab Firmware 14")
+    l.got(3, [1, 14, 62, 8] + [UInt8](repeating: 0, count: 10)); check(l.hasRides && l.rides.isEmpty, "am Anfang leer")
+    if let p = pictures { snapshot(l, p + "/fahrten_leer.png") }; inAll(l, "fahrten_leer", pictures)
+    var u = Array("USE1".utf8) + [150, 0, 3, 0, 20, 0, 0, 0, 0, 0, 90, 30]; u += [UInt8](repeating: 0, count: 80); l.got(5, u)
+    let W = 0x800, D = 0x1000
+    l.got(5, page(0, [(heute, 960 | W, 21, 140), (heute, 452 | W, 18, 120), (heute - 1, 965 | W, 19, 127), (heute - 1, 450 | W, 18, 120), (heute - 3, 1130, 64, 427), (heute - 6, 451 | W, 17, 113), (heute - 7, 455 | W, 18, 120), (heute - 8, 1210 | D, 95, 480), (0, 0, 12, 80), (heute - 9, 448 | W, 18, 120), (heute - 10, 0, 3, 20)]))
+    check(l.rides.count == 11 && l.lastWeek().count == 6 && l.rides[0].watch && !l.rides[4].watch && l.rides[7].dimmed && l.rides[8].date == nil && l.rides[0].minute == 960, "erste Seite gelesen")
+    check(l.cost([l.rides[0]]) == 3 && l.cost(l.lastWeek()) == 16 && l.lastWeek().reduce(0) { $0 + $1.minutes } == 157, "Akku gerechnet: \(l.cost([l.rides[0]])!) und \(l.cost(l.lastWeek())!) %")
+    let x = c.dateComponents([.hour, .minute], from: l.rides[1].date!); check(x.hour == 7 && x.minute == 32 && c.isDateInToday(l.rides[1].date!), "Uhrzeit")
+    l.got(5, page(1, [(heute - 11, 450 | W, 18, 120)])); check(l.rides.count == 12 && l.rides[11].id == 11, "zweite Seite angehaengt"); l.got(5, page(1, [])); check(l.rides.count == 11, "Seite ersetzt")
+    let n = l.log; var kaputt = page(0, []); kaputt[6] = 9; l.got(5, kaputt); check(l.rides.count == 11 && l.log == n, "falsches Format abgelehnt")
+    if let p = pictures { snapshot(l, p + "/fahrten.png"); snapshot(l, p + "/fahrten_dunkel.png", dark: true); snapshot(l, p + "/fahrten_lang.png", height: 900) }; inAll(l, "fahrten", pictures)
+    check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)")
+}
+/// part 1: Vorschau, Muster, Modi; part 2: Kalender, Akku, Fahrten, Koppeln; 0: beides nacheinander
+func test(_ a: [String], pictures: String?, part: Int = 0) {
     let lamp = Lamp(), sim = SimLink(lamp, a), cal = FakeCalendar(); lamp.link = sim; lamp.source = cal
     if let p = pictures { snapshot(Lamp(), p + "/1_verbinden.png") }; inAll(Lamp(), "verbinden", pictures); let hl = Lamp(); hl.hear(50); if let p = pictures { snapshot(hl, p + "/18_durchsage.png") }; inAll(hl, "durchsage", pictures)
     until("verbunden, Einstellungen und Akku gelesen") { lamp.saved != nil && lamp.status != nil && !lamp.log.isEmpty && lamp.battery.percent == 95 }
     guard lamp.edited.count == 1, lamp.edited.modes[0].level == [20, 0, 0, 20, 0] else { print("FEHLER Grundeinstellung"); exit(1) }
+    if part != 2 {
     for v in stride(from: 0, through: 100, by: 5) { lamp.edited.modes[0].level[0] = v }
     until("Regler schnell gezogen, Lampe zeigt den letzten Wert") { sim.duty == "100,0,0,20,0" }
     lamp.addMode(); lamp.edited.modes[1] = Mode(level: [30, 80, 80, 15, 90], fx: [0, 0, 0, 0, 0], speed: 10)
@@ -211,6 +249,9 @@ func test(_ a: [String], pictures: String?) {
     check(lamp.edited.modes[0..<3] == [was.modes[1], was.modes[2], was.modes[0]] && lamp.selected == 2 && lamp.edited.startMode == 1 && lamp.drag == nil, "Modus 1 mit der Maus nach unten gezogen")
     lamp.save(); until("neue Reihenfolge gespeichert") { !lamp.saving && !lamp.changed && lamp.saved?.modes[2] == was.modes[0] && lamp.shown == was.modes[0] }; lamp.live = false; until("Vorschau aus") { sim.duty == "-" }
     if let p = pictures { lamp.edited.trigger = 1; lamp.selected = 10; snapshot(lamp, p + "/4_allgemein.png"); lamp.edited.trigger = 0; lamp.selected = 11; lamp.readLog(); until("Protokoll") { lamp.log.contains { $0.text == "Einstellungen gespeichert" } }; snapshot(lamp, p + "/5_lampe.png") }
+    }
+    if part == 1 { check(Lang.missing.isEmpty, "alle gezeigten Texte uebersetzt \(Lang.missing)"); sim.proc.terminate(); print("ALLE OK"); return }
+    lamp.live = false
     // Kalender: auswaehlen, speichern, auf der Lampe nachsehen
     lamp.selected = 10; lamp.edited.trigger = 1; lamp.listen = 2; until("Kalender erlaubt, Schule gefunden") { lamp.rule.title == "Schule" && lamp.plan != nil && lamp.edited.days == 0 }
     lamp.rule.freeDays = false; if let p = pictures { snapshot(lamp, p + "/7_kalender.png") }; inAll(lamp, "kalender", pictures); lamp.selected = 11; inAll(lamp, "lampe", pictures); lamp.selected = 10
@@ -243,9 +284,9 @@ func test(_ a: [String], pictures: String?) {
         let week = { for s in 0..<2 { var b = Array("BAT1".utf8) + [UInt8(s), 168, 20, 58, 0, 0, 0, 0]; for i in 0..<84 { let k = i + s * 84, v = k < 90 ? 58 + k * 4 / 10 : k < 94 ? 94 - (k - 90) * 18 : 24 + (k - 94) / 2; b.append(UInt8(v) | (k >= 90 && k < 94 ? 128 : 0)) }; lamp.got(5, b) } }
         lamp.hover = Date() - 50 * 3600; snapshot(lamp, p + "/15_kurve.png", fill: week); snapshot(lamp, p + "/16_kurve_dunkel.png", dark: true, fill: week); lamp.hover = nil
     }
-    sim.put("U 748"); sim.put("J 20"); for _ in 0..<8 { sim.put("J 11") }; until("Akku fast leer: Hinweis") { lamp.shouldCharge && (lamp.battery.percent ?? 99) <= 20 }; if let p = pictures { snapshot(lamp, p + "/13_akku_leer.png", dark: true) }; sim.put("U 850"); for _ in 0..<8 { sim.put("J 11") }
-    sim.put("C 1"); sim.put("U \(790 + 22)"); sim.put("J 11"); sim.put("J 11"); until("Laden wird erkannt") { lamp.battery.charging }
-    lamp.readHistory(); until("geladen seit dem Auflegen") { (lamp.chargedSince ?? 0) >= 10 }; print("     +\(lamp.chargedSince!) %, Stand \(lamp.battery.percent!) %")
+    sim.put("U 748"); sim.put("J 20"); for _ in 0..<8 { sim.put("J 11") }; until("Akku fast leer: Hinweis") { lamp.shouldCharge && (lamp.battery.percent ?? 99) <= 20 }; if let p = pictures { snapshot(lamp, p + "/13_akku_leer.png", dark: true) }; sim.put("U 770"); for _ in 0..<8 { sim.put("J 11") }
+    sim.put("C 1"); sim.put("U \(805 + 22)"); sim.put("J 11"); sim.put("J 11"); until("Laden wird erkannt") { lamp.battery.charging }
+    lamp.readHistory(); until("Kurve am Lader") { lamp.history.first?.charging == true }; print("     Jetzt \(lamp.status?.battery ?? -1) %, davor \(lamp.history.prefix(4).map { "\($0.percent)\($0.charging ? "+" : "")" })"); until("geladen seit dem Auflegen") { let alt = lamp.history.first { !$0.charging }!.percent; return lamp.chargedSince == lamp.status!.battery! - alt && lamp.chargedSince! >= 10 }; print("     +\(lamp.chargedSince!) %, Stand \(lamp.battery.percent!) %")
     if let p = pictures { lamp.selected = 12; snapshot(lamp, p + "/17_laden.png") }; inAll(lamp, "laden", pictures); sim.put("C 0"); sim.put("U 790"); sim.put("J 11"); until("Laden vorbei") { !lamp.battery.charging && lamp.chargedSince == nil }
     lamp.readLog(); until("Protokoll wieder da") { lamp.log.contains { $0.text == "Befehl: Licht aus" || $0.text == "Licht aus" || $0.text == "Einstellungen gespeichert" } }
     lamp.reset(); until("Grundeinstellung") { lamp.saved?.count == 1 && !lamp.changed }
@@ -258,6 +299,14 @@ func test(_ a: [String], pictures: String?) {
     sim.events = []; lamp.sleep(); until("Ganz aus: Lampe trennt") { sim.events == ["D"] && lamp.phase == .searching && lamp.goodbye.contains("ganz aus") }
     if let p = pictures { snapshot(lamp, p + "/14_ganz_aus.png") }
     sim.put("J 86400"); sim.put("M"); until("nach einem Tag wieder verbunden") { lamp.phase == .ready && lamp.saved?.trigger == 1 && lamp.goodbye.isEmpty && lamp.status != nil }; lamp.readLog(); until("Ganz aus steht im Protokoll") { lamp.log.contains { $0.text == "Ganz ausgeschaltet" } }
+    if lamp.hasRides {
+        lamp.finish(); until("getrennt") { lamp.phase == .searching }; sim.put("K"); sim.put("J 400"); sim.put("K"); sim.put("J 400"); sim.put("M"); until("nach einer Fahrt verbunden") { lamp.phase == .ready && lamp.status != nil && lamp.saved != nil }
+        lamp.readRides(); until("Fahrt steht in der Liste") { lamp.rides.count == 1 && lamp.usage != nil }; let r = lamp.rides[0]; check((6...7).contains(r.minutes) && !r.watch && r.load > 0 && r.date.map { abs($0.timeIntervalSinceNow) < 3600 } == true, "\(r.minutes) min, \(r.load) %h, \(r.date!)")
+    }
+    if lamp.hasPair {
+        sim.events = []; lamp.pair(); until("iPhone koppeln: Lampe trennt, App zeigt die Schritte") { sim.events == ["D"] && lamp.phase == .searching && lamp.pairing && lamp.goodbye.isEmpty }
+        inAll(lamp, "koppeln", pictures); sim.put("J 185"); sim.put("M"); until("danach wieder verbunden") { lamp.phase == .ready && !lamp.pairing && lamp.status != nil && lamp.saved != nil }
+    }
     lamp.update(); until("Update-Modus erreicht", 15) { sim.events.contains("B") }
     check(Lang.missing.isEmpty, "alle gezeigten Texte uebersetzt \(Lang.missing)")
     sim.proc.terminate(); print("ALLE OK")
@@ -299,8 +348,10 @@ struct Icon: View {
             switch a.first {
             case "--test-sprachen": testLang()
             case "--test-durchsage": testHeard()
+            case "--test-iphone": _ = NSApplication.shared; testPhone(a.count > 1 ? a[1] : nil)
+            case "--test-fahrten": _ = NSApplication.shared; testRides(a.count > 1 ? a[1] : nil)
             case "--test-plan": testPlan(); testBattery()
-            case "--test": _ = NSApplication.shared; test(Array(a[1...3]), pictures: a.count > 4 ? a[4] : nil)
+            case "--test": _ = NSApplication.shared; test(Array(a[1...3]), pictures: a.count > 4 ? a[4] : nil, part: a.count > 5 ? Int(a[5])! : 0)
             case "--test-maus": _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory); testMouse(a.count > 1 ? a[1] : nil)
             case "--test-acht": _ = NSApplication.shared; testEight(Array(a[1...3]))
             case "--test-alt": _ = NSApplication.shared; testOld(Array(a[1...3]), picture: a[4])

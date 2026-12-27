@@ -1,7 +1,7 @@
 //#claude  Fenster der App
 import SwiftUI
 
-private let general = 10, device = 11, power = 12
+private let general = 10, device = 11, power = 12, trips = 13
 
 struct LampPicture: View {                             // Schema, keine genaue Abbildung
     let mode: Mode, lamp: Lamp
@@ -185,7 +185,10 @@ struct DeviceView: View {
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 6) {
                     GridRow { Text(tr("Akku")).foregroundStyle(.secondary); Text(lamp.batteryText) }
                     GridRow { Text(tr("Firmware")).foregroundStyle(.secondary); Text(tr("Version {0}", s.firmware)) }
-                    GridRow { Text("iPhone").foregroundStyle(.secondary); Text(s.phoneBond ? tr("gekoppelt") : tr("nicht gekoppelt")) }
+                    GridRow {
+                        Text("iPhone").foregroundStyle(.secondary)
+                        HStack(spacing: 12) { Text(s.phoneBond ? tr("gekoppelt") : tr("nicht gekoppelt")); if lamp.hasPair { Button(tr("iPhone koppeln …")) { lamp.ask = 3 }.disabled(!lamp.canPair) } }
+                    }
                 }
             }
             HStack {
@@ -195,7 +198,7 @@ struct DeviceView: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Button(tr("Ganz ausschalten")) { lamp.sleep() }.disabled(!lamp.canSleep)
-                Text((lamp.status?.firmware ?? 9) < 9 ? tr("Dafür braucht die Lampe Firmware 11 (firefly_v11_dfu.zip).") : lamp.changed ? tr("Speichere zuerst deine Änderungen.") : tr("Dann funkt sie nicht mehr, auch iPhone und Uhr können sie nicht einschalten. Ein Druck auf die Taste oder das Ladepad weckt sie. Ohne App: Taste fünfmal schnell drücken."))
+                Text((lamp.status?.firmware ?? 9) < 9 ? tr("Dafür braucht die Lampe Firmware 14 (firefly_v14_dfu.zip).") : lamp.changed ? tr("Speichere zuerst deine Änderungen.") : tr("Dann funkt sie nicht mehr, auch iPhone und Uhr können sie nicht einschalten. Ein Druck auf die Taste oder das Ladepad weckt sie. Ohne App: Taste fünfmal schnell drücken."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack { Text(tr("Was zuletzt passiert ist")).font(.headline); Spacer(); Button(tr("Aktualisieren")) { lamp.readLog() } }
@@ -206,12 +209,12 @@ struct DeviceView: View {
             }.background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8)).frame(minHeight: 150)
         }
         .onAppear { lamp.readLog() }
-        .confirmationDialog([tr("Alle Modi auf die Grundeinstellung zurücksetzen?"), tr("Alle Kopplungen in der Lampe löschen?"), tr("Lampe in den Update-Modus schalten?")][ask ?? 0],
+        .confirmationDialog([tr("Alle Modi auf die Grundeinstellung zurücksetzen?"), tr("Alle Kopplungen in der Lampe löschen?"), tr("Lampe in den Update-Modus schalten?"), tr("iPhone jetzt koppeln?")][ask ?? 0],
                             isPresented: Binding(get: { ask != nil }, set: { if !$0 { lamp.ask = nil } })) {
-            Button([tr("Zurücksetzen"), tr("Löschen"), tr("Update-Modus starten")][ask ?? 0], role: ask == 2 ? nil : .destructive) { [lamp.reset, lamp.forget, lamp.update][ask ?? 0]() }
+            Button([tr("Zurücksetzen"), tr("Löschen"), tr("Update-Modus starten"), tr("Koppeln starten")][ask ?? 0], role: (ask ?? 0) >= 2 ? nil : .destructive) { [lamp.reset, lamp.forget, lamp.update, lamp.pair][ask ?? 0]() }
             Button(tr("Abbrechen"), role: .cancel) {}
         } message: {
-            Text([tr("Deine Modi in der Lampe werden überschrieben."), tr("iPhone und Uhr musst du danach neu koppeln."), tr("Danach kannst du mit nRF Connect eine Firmware auf die Lampe laden. Das Licht geht nicht, bis du das gemacht hast.")][ask ?? 0])
+            Text([tr("Deine Modi in der Lampe werden überschrieben."), tr("iPhone und Uhr musst du danach neu koppeln."), tr("Danach kannst du mit nRF Connect eine Firmware auf die Lampe laden. Das Licht geht nicht, bis du das gemacht hast."), tr("Steht „Firefly“ auf dem iPhone schon unter Einstellungen → Bluetooth? Tippe dort zuerst auf das (i) und dann auf „Dieses Gerät ignorieren“.")][ask ?? 0])
         }
     }
 }
@@ -233,11 +236,20 @@ struct ConnectView: View {
             Image(systemName: "lightbulb.led.fill").font(.system(size: 54)).foregroundStyle(.orange)
             if lamp.phase == .ready && lamp.oldFirmware {
                 Text(tr("Auf der Lampe ist noch eine ältere Firmware")).font(.title2.bold())
-                Text(tr("Diese App braucht Firmware 11. Klicke auf „Update-Modus“ und lade dann firefly_v11_dfu.zip mit nRF Connect auf die Lampe."))
+                Text(tr("Diese App braucht Firmware 14. Klicke auf „Update-Modus“ und lade dann firefly_v14_dfu.zip mit nRF Connect auf die Lampe."))
                     .multilineTextAlignment(.center).frame(maxWidth: 440)
                 HStack { Button(tr("Nicht jetzt")) { lamp.finish() }; Button(tr("Update-Modus")) { lamp.update() }.buttonStyle(.borderedProminent) }
             } else if case .problem(let t) = lamp.phase {
                 Text(t).font(.title3).multilineTextAlignment(.center).frame(maxWidth: 420)
+            } else if lamp.pairing {
+                Text(tr("Jetzt am iPhone koppeln")).font(.title2.bold())
+                VStack(alignment: .leading, spacing: 10) {
+                    Label(tr("Öffne auf dem iPhone Einstellungen → Bluetooth."), systemImage: "1.circle.fill")
+                    Label(tr("Tippe unter „Andere Geräte“ auf „Firefly“ und dann auf „Koppeln“."), systemImage: "2.circle.fill")
+                    Label(tr("Die kleine LED blinkt violett. Wird sie grün, hat es geklappt."), systemImage: "3.circle.fill")
+                }.font(.title3).frame(maxWidth: 460, alignment: .leading)
+                Text(tr("Du hast 3 Minuten. Drück solange nicht auf die Taste, das bricht ab. Ist noch ein anderes iPhone mit der Lampe gekoppelt? Schalte dort so lange Bluetooth aus. Zu spät? Verbinde die Lampe wieder mit der App und klicke noch einmal auf den Knopf.")).multilineTextAlignment(.center).frame(maxWidth: 440).font(.callout).foregroundStyle(.secondary)
+                Button(tr("Fertig")) { lamp.pairing = false }.buttonStyle(.borderedProminent)
             } else {
                 if let p = lamp.heard {
                     VStack(spacing: 6) {
@@ -306,6 +318,7 @@ struct MainView: View {
                     row(tr("Allgemein"), "gearshape", general)
                     row(tr("Lampe"), "lightbulb", device)
                     row(tr("Akku"), batteryIcon, power, lamp.battery.percent.map { tr("{0} %", $0) } ?? "")
+                    if lamp.hasRides { row(tr("Fahrten"), "bicycle", trips) }
                     if lamp.shouldCharge { Label(tr("Bitte laden"), systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).padding(.leading, 8).padding(.top, 4) }
                     Spacer()
                 }.coordinateSpace(.named("modi")).padding(12).frame(width: 220).background(.quaternary.opacity(0.35))
@@ -316,6 +329,7 @@ struct MainView: View {
                             if lamp.selected == general { GeneralEditor(lamp: lamp) }
                             else if lamp.selected == device { DeviceView(lamp: lamp) }
                             else if lamp.selected == power { BatteryView(lamp: lamp) }
+                            else if lamp.selected == trips { RidesView(lamp: lamp) }
                             else if lamp.selected < lamp.edited.count { ModeEditor(lamp: lamp, index: lamp.selected) }
                         }.padding(22).frame(maxWidth: .infinity, alignment: .topLeading)
                     }

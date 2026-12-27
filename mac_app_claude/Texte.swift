@@ -21,8 +21,8 @@ func tr(_ de: String, _ values: Any...) -> String {
     var s = de
     if let row = Lang.map[de] { s = row[i] } else if !de.isEmpty { Lang.missing.insert(de) }
     for (n, v) in values.enumerated() { s = s.replacingOccurrences(of: "{\(n)}", with: "\(v)") }
-    // geschuetzte Leerzeichen: vor %, im Franzoesischen auch vor : ? ! und innen an « »
-    for t in [" %"] + (Lang.current == "fr" ? [" :", " ?", " !", " »"] : []) { s = s.replacingOccurrences(of: t, with: "\u{A0}" + t.dropFirst()) }
+    // geschuetzte Leerzeichen: vor % und …, im Franzoesischen auch vor : ? ! und innen an « »
+    for t in [" %", " …"] + (Lang.current == "fr" ? [" :", " ?", " !", " »"] : []) { s = s.replacingOccurrences(of: t, with: "\u{A0}" + t.dropFirst()) }
     return Lang.current == "fr" ? s.replacingOccurrences(of: "« ", with: "«\u{A0}") : s
 }
 
@@ -681,11 +681,11 @@ Turn off completely
 Apagar del todo
 Spegni del tutto
 
-Dafür braucht die Lampe Firmware 11 (firefly_v11_dfu.zip).
-The light needs firmware 11 for this (firefly_v11_dfu.zip).
-Pour cela, la lampe a besoin du firmware 11 (firefly_v11_dfu.zip).
-Para esto la luz necesita el firmware 11 (firefly_v11_dfu.zip).
-Per questo la luce ha bisogno del firmware 11 (firefly_v11_dfu.zip).
+Dafür braucht die Lampe Firmware 14 (firefly_v14_dfu.zip).
+The light needs firmware 14 for this (firefly_v14_dfu.zip).
+Pour cela, la lampe a besoin du firmware 14 (firefly_v14_dfu.zip).
+Para esto la luz necesita el firmware 14 (firefly_v14_dfu.zip).
+Per questo la luce ha bisogno del firmware 14 (firefly_v14_dfu.zip).
 
 Speichere zuerst deine Änderungen.
 Save your changes first.
@@ -771,11 +771,11 @@ La lampe a encore un ancien firmware
 La luz todavía tiene un firmware antiguo
 La luce ha ancora un vecchio firmware
 
-Diese App braucht Firmware 11. Klicke auf „Update-Modus“ und lade dann firefly_v11_dfu.zip mit nRF Connect auf die Lampe.
-This app needs firmware 11. Click “Update mode”, then load firefly_v11_dfu.zip onto the light with nRF Connect.
-Cette app a besoin du firmware 11. Clique sur « Mode mise à jour », puis installe firefly_v11_dfu.zip sur la lampe avec nRF Connect.
-Esta app necesita el firmware 11. Haz clic en «Modo de actualización» y carga firefly_v11_dfu.zip en la luz con nRF Connect.
-Questa app richiede il firmware 11. Fai clic su «Modalità aggiornamento», poi carica firefly_v11_dfu.zip sulla luce con nRF Connect.
+Diese App braucht Firmware 14. Klicke auf „Update-Modus“ und lade dann firefly_v14_dfu.zip mit nRF Connect auf die Lampe.
+This app needs firmware 14. Click “Update mode”, then load firefly_v14_dfu.zip onto the light with nRF Connect.
+Cette app a besoin du firmware 14. Clique sur « Mode mise à jour », puis installe firefly_v14_dfu.zip sur la lampe avec nRF Connect.
+Esta app necesita el firmware 14. Haz clic en «Modo de actualización» y carga firefly_v14_dfu.zip en la luz con nRF Connect.
+Questa app richiede il firmware 14. Fai clic su «Modalità aggiornamento», poi carica firefly_v14_dfu.zip sulla luce con nRF Connect.
 
 Nicht jetzt
 Not now
@@ -1011,6 +1011,36 @@ Sur le socle de charge, elle l’affiche une fois toute seule. Ensuite la petite
 En la base de carga lo muestra una vez por sí sola. Después el LED pequeño parpadea: rojo por debajo del 30 %, amarillo por debajo del 80 % y luego verde. A partir del 95 % se queda en verde.
 Sulla base di ricarica lo mostra una volta da sola. Poi il piccolo LED lampeggia: rosso sotto il 30%, giallo sotto l’80%, poi verde. Dal 95% resta verde.
 
+Akku auf dem iPhone
+Battery on the iPhone
+Batterie sur l’iPhone
+Batería en el iPhone
+Batteria sull’iPhone
+
+Einmal koppeln: Klicke zuerst unten auf „Fertig“.\n1. Öffne auf dem iPhone Einstellungen → Bluetooth. Steht dort schon „Firefly“? Tippe auf das (i) und dann auf „Dieses Gerät ignorieren“.\n2. Drück die Taste an der Lampe zweimal schnell. Sie blinkt den Akkustand.\n3. Leg die Lampe aufs Ladepad und warte 2 Minuten. So lange gehört sie noch der Uhr. Drück dabei nichts mehr.\n4. Tippe in den nächsten 4 Minuten unter „Andere Geräte“ auf „Firefly“ und bestätige „Koppeln“. Zu spät? Fang wieder bei Schritt 2 an.
+Pair once: first click “Done” below.\n1. On the iPhone, open Settings → Bluetooth. Is “Firefly” already listed? Tap the (i), then “Forget This Device”.\n2. Press the button on the light twice quickly. It blinks the battery level.\n3. Put the light on the charging pad and wait 2 minutes. Until then it still belongs to the watch. Don’t press anything meanwhile.\n4. Within the next 4 minutes, tap “Firefly” under “Other Devices” and confirm “Pair”. Too late? Start again from step 2.
+Jumeler une fois : clique d’abord en bas sur « Terminé ».\n1. Sur l’iPhone, ouvre Réglages → Bluetooth. « Firefly » y est déjà ? Touche le (i), puis « Oublier cet appareil ».\n2. Appuie deux fois rapidement sur le bouton de la lampe. Elle clignote pour montrer la batterie.\n3. Pose la lampe sur le socle de charge et attends 2 minutes. Pendant ce temps, elle appartient encore à la montre. N’appuie plus sur rien.\n4. Dans les 4 minutes qui suivent, touche « Firefly » sous « Autres appareils » et confirme « Jumeler ». Trop tard ? Recommence à l’étape 2.
+Enlazar una vez: primero haz clic abajo en «Listo».\n1. En el iPhone, abre Ajustes → Bluetooth. ¿Ya aparece «Firefly»? Toca la (i) y luego «Omitir dispositivo».\n2. Pulsa el botón de la luz dos veces rápido. Parpadea para mostrar la batería.\n3. Pon la luz en la base de carga y espera 2 minutos. Hasta entonces sigue siendo del reloj. No pulses nada mientras tanto.\n4. En los 4 minutos siguientes, toca «Firefly» en «Otros dispositivos» y confirma «Enlazar». ¿Demasiado tarde? Vuelve a empezar desde el paso 2.
+Abbina una volta: prima fai clic in basso su «Fine».\n1. Sull’iPhone apri Impostazioni → Bluetooth. C’è già «Firefly»? Tocca la (i) e poi «Dissocia questo dispositivo».\n2. Premi il pulsante della luce due volte velocemente. Lampeggia per mostrare la batteria.\n3. Metti la luce sulla base di ricarica e aspetta 2 minuti. Fino ad allora appartiene ancora all’orologio. Nel frattempo non premere nulla.\n4. Entro i 4 minuti successivi tocca «Firefly» in «Altri dispositivi» e conferma «Abbina». Troppo tardi? Ricomincia dal passo 2.
+
+Danach verbindet sich das iPhone auf dem Ladepad normalerweise von selbst. Wenn nicht, tippe die Lampe in den Bluetooth-Einstellungen an.
+After that the iPhone normally connects by itself when the light is on the charging pad. If not, tap the light in the Bluetooth settings.
+Ensuite, l’iPhone se connecte normalement tout seul quand la lampe est sur le socle de charge. Sinon, touche la lampe dans les réglages Bluetooth.
+Después, el iPhone normalmente se conecta solo cuando la luz está en la base de carga. Si no, toca la luz en los ajustes de Bluetooth.
+Dopo, l’iPhone di solito si collega da solo quando la luce è sulla base di ricarica. Se non succede, tocca la luce nelle impostazioni Bluetooth.
+
+Der Akku soll dann in den Bluetooth-Einstellungen und im Batterien-Widget stehen. An einem iPhone hat die Anzeige schon geklappt. Ein Ladesymbol erscheint vielleicht nicht.
+The battery level should then appear in the Bluetooth settings and in the Batteries widget. It has already worked on one iPhone. A charging symbol may not appear.
+Le niveau devrait alors s’afficher dans les réglages Bluetooth et dans le widget Batteries. Cela a déjà fonctionné sur un iPhone. Le symbole de charge n’apparaîtra peut-être pas.
+El nivel debería aparecer entonces en los ajustes de Bluetooth y en el widget Baterías. En un iPhone ya ha funcionado. Puede que no aparezca el símbolo de carga.
+Il livello dovrebbe poi comparire nelle impostazioni Bluetooth e nel widget Batterie. Su un iPhone ha già funzionato. Il simbolo di ricarica potrebbe non apparire.
+
+Weil die Lampe auf die Uhr hört, verbindet sie sich nur auf dem Ladepad mit dem iPhone.
+Because the light listens to the watch, it only connects to the iPhone on the charging pad.
+Comme la lampe écoute la montre, elle ne se connecte à l’iPhone que sur le socle de charge.
+Como la luz escucha al reloj, solo se conecta al iPhone en la base de carga.
+Poiché la luce ascolta l’orologio, si collega all’iPhone solo sulla base di ricarica.
+
 Lädt: {0} %
 Charging: {0}%
 En charge : {0} %
@@ -1238,6 +1268,198 @@ Done! The light listens to your iPhone or watch again.
 Terminé ! La lampe écoute de nouveau ton iPhone ou ta montre.
 ¡Listo! La luz vuelve a escuchar a tu iPhone o reloj.
 Fatto! La luce ascolta di nuovo il tuo iPhone o l’orologio.
+
+iPhone koppeln
+Pair iPhone
+Jumeler l’iPhone
+Enlazar el iPhone
+Abbina l’iPhone
+
+iPhone koppeln …
+Pair iPhone…
+Jumeler l’iPhone…
+Enlazar el iPhone…
+Abbina l’iPhone…
+
+iPhone jetzt koppeln?
+Pair the iPhone now?
+Jumeler l’iPhone maintenant ?
+¿Enlazar el iPhone ahora?
+Abbinare l’iPhone adesso?
+
+Koppeln starten
+Start pairing
+Démarrer le jumelage
+Empezar a enlazar
+Avvia abbinamento
+
+Steht „Firefly“ auf dem iPhone schon unter Einstellungen → Bluetooth? Tippe dort zuerst auf das (i) und dann auf „Dieses Gerät ignorieren“.
+Is “Firefly” already listed on the iPhone under Settings → Bluetooth? First tap the (i) there, then “Forget This Device”.
+« Firefly » apparaît déjà sur l’iPhone dans Réglages → Bluetooth ? Touche d’abord le (i), puis « Oublier cet appareil ».
+¿Ya aparece «Firefly» en el iPhone en Ajustes → Bluetooth? Toca primero la (i) y luego «Omitir dispositivo».
+Sull’iPhone c’è già «Firefly» in Impostazioni → Bluetooth? Tocca prima la (i) e poi «Dissocia questo dispositivo».
+
+Einmal koppeln: Steht „Firefly“ auf dem iPhone schon unter Einstellungen → Bluetooth? Tippe dort zuerst auf das (i) und dann auf „Dieses Gerät ignorieren“. Klicke danach hier auf den Knopf, dann zeigt dir die App die nächsten Schritte.
+Pair once: is “Firefly” already listed on the iPhone under Settings → Bluetooth? First tap the (i) there, then “Forget This Device”. After that, click the button here and the app shows you the next steps.
+Jumeler une fois : « Firefly » apparaît déjà sur l’iPhone dans Réglages → Bluetooth ? Touche d’abord le (i), puis « Oublier cet appareil ». Clique ensuite sur le bouton ici et l’app te montre la suite.
+Enlazar una vez: ¿ya aparece «Firefly» en el iPhone en Ajustes → Bluetooth? Toca primero la (i) y luego «Omitir dispositivo». Después haz clic aquí en el botón y la app te muestra los siguientes pasos.
+Abbina una volta: sull’iPhone c’è già «Firefly» in Impostazioni → Bluetooth? Tocca prima la (i) e poi «Dissocia questo dispositivo». Poi fai clic qui sul pulsante e l’app ti mostra i passi successivi.
+
+Jetzt am iPhone koppeln
+Now pair on the iPhone
+Jumelle maintenant sur l’iPhone
+Ahora enlaza en el iPhone
+Ora abbina dall’iPhone
+
+Öffne auf dem iPhone Einstellungen → Bluetooth.
+On the iPhone, open Settings → Bluetooth.
+Sur l’iPhone, ouvre Réglages → Bluetooth.
+En el iPhone, abre Ajustes → Bluetooth.
+Sull’iPhone apri Impostazioni → Bluetooth.
+
+Tippe unter „Andere Geräte“ auf „Firefly“ und dann auf „Koppeln“.
+Under “Other Devices”, tap “Firefly”, then “Pair”.
+Sous « Autres appareils », touche « Firefly », puis « Jumeler ».
+En «Otros dispositivos», toca «Firefly» y luego «Enlazar».
+In «Altri dispositivi» tocca «Firefly» e poi «Abbina».
+
+Die kleine LED blinkt violett. Wird sie grün, hat es geklappt.
+The small LED blinks purple. When it turns green, it worked.
+La petite LED clignote en violet. Si elle devient verte, c’est réussi.
+El LED pequeño parpadea en violeta. Si se pone verde, ha funcionado.
+Il LED piccolo lampeggia in viola. Se diventa verde, ha funzionato.
+
+Du hast 3 Minuten. Drück solange nicht auf die Taste, das bricht ab. Ist noch ein anderes iPhone mit der Lampe gekoppelt? Schalte dort so lange Bluetooth aus. Zu spät? Verbinde die Lampe wieder mit der App und klicke noch einmal auf den Knopf.
+You have 3 minutes. Don’t press the button on the light meanwhile, that cancels it. Is another iPhone paired with the light? Turn off Bluetooth there for now. Too late? Connect the light to the app again and click the button once more.
+Tu as 3 minutes. N’appuie pas sur le bouton de la lampe entre-temps, cela annule tout. Un autre iPhone est déjà jumelé avec la lampe ? Désactive son Bluetooth pendant ce temps. Trop tard ? Reconnecte la lampe à l’app et clique encore une fois.
+Tienes 3 minutos. No pulses mientras tanto el botón de la luz, eso lo cancela. ¿Hay otro iPhone enlazado con la luz? Desactiva mientras tanto su Bluetooth. ¿Demasiado tarde? Conecta otra vez la luz con la app y vuelve a hacer clic.
+Hai 3 minuti. Nel frattempo non premere il pulsante della luce, altrimenti si annulla. C’è un altro iPhone abbinato alla luce? Disattiva nel frattempo il suo Bluetooth. Troppo tardi? Ricollega la luce all’app e fai clic di nuovo.
+
+Fahrten
+Rides
+Trajets
+Trayectos
+Uscite
+
+In den letzten 7 Tagen
+In the last 7 days
+Ces 7 derniers jours
+En los últimos 7 días
+Negli ultimi 7 giorni
+
+1 Fahrt
+1 ride
+1 trajet
+1 trayecto
+1 uscita
+
+{0} Fahrten
+{0} rides
+{0} trajets
+{0} trayectos
+{0} uscite
+
+{0} mit Licht, zusammen etwa {1} % Akku
+{0} with light, about {1}% battery in total
+{0} avec lumière, environ {1} % de batterie au total
+{0} con luz, en total alrededor del {1} % de batería
+{0} con luce, in totale circa il {1}% di batteria
+
+{0} mit Licht
+{0} with light
+{0} avec lumière
+{0} con luz
+{0} con luce
+
+Noch keine Fahrt
+No rides yet
+Pas encore de trajet
+Todavía no hay trayectos
+Ancora nessuna uscita
+
+Nach der nächsten Fahrt mit Licht steht sie hier.
+It will show up here after your next ride with light.
+Ton prochain trajet avec lumière apparaîtra ici.
+Tu próximo trayecto con luz aparecerá aquí.
+La tua prossima uscita con luce comparirà qui.
+
+Tag
+Day
+Jour
+Día
+Giorno
+
+Beginn
+Start
+Début
+Inicio
+Inizio
+
+Mit Licht
+Light on
+Avec lumière
+Con luz
+Con luce
+
+Eingeschaltet
+Turned on by
+Allumée par
+Encendida por
+Accesa da
+
+Uhr
+Watch
+Montre
+Reloj
+Orologio
+
+Taste oder iPhone
+Button or iPhone
+Bouton ou iPhone
+Botón o iPhone
+Pulsante o iPhone
+
+gedimmt
+dimmed
+tamisée
+atenuada
+attenuata
+
+Zeit unbekannt
+Time unknown
+Heure inconnue
+Hora desconocida
+Ora sconosciuta
+
+„Gedimmt“ heißt: Der Akku wurde knapp und die Akku-Reserve hat das Licht dunkler gemacht.
+“Dimmed” means the battery was running low and the battery reserve made the light dimmer.
+« Tamisée » veut dire que la batterie était presque vide et que la réserve a baissé la lumière.
+«Atenuada» significa que quedaba poca batería y la reserva bajó la luz.
+«Attenuata» significa che la batteria era quasi scarica e la riserva ha abbassato la luce.
+
+Nach einem Neustart kennt die Lampe die Uhrzeit erst wieder, wenn sie sich mit der App verbindet. Fahrten davor können ohne Zeit bleiben.
+After a restart, the light only knows the time again once it connects to the app. Rides before that may stay without a time.
+Après un redémarrage, la lampe ne connaît l’heure qu’une fois connectée à l’app. Les trajets d’avant peuvent rester sans heure.
+Después de un reinicio, la luz solo vuelve a saber la hora al conectarse con la app. Los trayectos anteriores pueden quedarse sin hora.
+Dopo un riavvio la luce conosce di nuovo l’ora solo quando si collega all’app. Le uscite precedenti possono restare senza ora.
+
+Die Lampe merkt sich die letzten 66 Fahrten. Pausen bis 5 Minuten zählen zur selben Fahrt. Unter 3 Minuten Licht zählt nicht als Fahrt.
+The light remembers the last 66 rides. Breaks of up to 5 minutes belong to the same ride. Less than 3 minutes of light does not count as a ride.
+La lampe retient les 66 derniers trajets. Les pauses de 5 minutes maximum font partie du même trajet. Moins de 3 minutes de lumière ne compte pas comme un trajet.
+La luz recuerda los últimos 66 trayectos. Las pausas de hasta 5 minutos cuentan como el mismo trayecto. Menos de 3 minutos de luz no cuenta como trayecto.
+La luce ricorda le ultime 66 uscite. Le pause fino a 5 minuti fanno parte della stessa uscita. Meno di 3 minuti di luce non conta come uscita.
+
+Wird der Akku unterwegs knapp, macht die Lampe das Licht langsam dunkler, höchstens bis auf 30 %. So geht es nicht plötzlich aus und hält länger.
+If the battery runs low on the road, the light slowly gets dimmer, down to 30% at most. That way it does not go off suddenly and lasts longer.
+Si la batterie faiblit en route, la lumière baisse lentement, jusqu’à 30 % au minimum. Elle ne s’éteint donc pas d’un coup et dure plus longtemps.
+Si en marcha queda poca batería, la luz baja poco a poco, como mínimo hasta el 30 %. Así no se apaga de golpe y dura más.
+Se durante l’uscita la batteria si sta scaricando, la luce si abbassa lentamente, al minimo fino al 30%. Così non si spegne di colpo e dura di più.
+
+Akku knapp, Licht wird dunkler
+Battery low, light gets dimmer
+Batterie faible, la lumière baisse
+Poca batería, la luz se atenúa
+Batteria scarsa, la luce si abbassa
 
 Die Lampe ist ganz aus. Ein Druck auf die Taste schaltet sie wieder ein.
 The light is completely off. Press the button to turn it back on.

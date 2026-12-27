@@ -122,7 +122,7 @@ Die Lampe startet danach von selbst neu.
 
 ## Schritt 5: Aufräumen
 
-1. iPhone: Einstellungen → Bluetooth → „Firefly“ → **Dieses Gerät ignorieren**.
+1. iPhone: Einstellungen → Bluetooth → „Firefly“ → **Dieses Gerät ignorieren**. Das ist ab Firmware 12 auch nötig, wenn du das iPhone nur für die Akku-Anzeige gekoppelt hast.
 2. Apple Watch: Einstellungen → Bluetooth → „Firefly“ ebenfalls entfernen.
 
 Deine eigenen Modi, der Akku-Verlauf und die Kopplungen der eigenen Firmware sind weg.
@@ -144,7 +144,7 @@ Deine eigenen Modi, der Akku-Verlauf und die Kopplungen der eigenen Firmware sin
 | V1.26 mit nRF Connect zurückspielen | hat am 18.12.2026 an **einer** Lampe geklappt |
 | Aus eigener Firmware in den Update-Modus springen | funktioniert an der Lampe |
 | Taste halten + Ladepad (Weg 3) | mit Original-Firmware bestätigt, mit eigener nur vermutet |
-| Direkt von Firmware 10 oder 11 zurück zum Original | **noch nicht dokumentiert ausprobiert** |
+| Direkt von Firmware 10, 11 oder 12 zurück zum Original | **noch nicht dokumentiert ausprobiert** |
 
 Das Original-Paket ersetzt nur den Programmteil. Der Bootloader (er macht den Update-Modus) und der Bluetooth-Teil bleiben, wie sie sind. Deshalb kann man nach einem abgebrochenen Update normalerweise neu anfangen.
 

@@ -122,7 +122,7 @@ The light then restarts by itself.
 
 ## Step 5: Clean up
 
-1. iPhone: Settings → Bluetooth → "Firefly" → **Forget This Device**.
+1. iPhone: Settings → Bluetooth → "Firefly" → **Forget This Device**. From firmware 12 on, do this even if you only paired the iPhone for the battery display.
 2. Apple Watch: Settings → Bluetooth → remove "Firefly" there too.
 
 Your own modes, the battery history and the pairings of the custom firmware are gone.
@@ -144,7 +144,7 @@ Your own modes, the battery history and the pairings of the custom firmware are 
 | Putting V1.26 back with nRF Connect | worked on **one** light on 18 December 2026 |
 | Jumping from custom firmware into update mode | works on the light |
 | Holding the button + charging pad (way 3) | confirmed with the original firmware, only assumed with custom firmware |
-| Going straight from firmware 10 or 11 back to the original | **no documented test yet** |
+| Going straight from firmware 10, 11 or 12 back to the original | **no documented test yet** |
 
 The original package only replaces the program part. The bootloader (which provides update mode) and the Bluetooth part stay as they are. That is why you can normally start again after an interrupted update.
 

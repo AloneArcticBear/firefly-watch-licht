@@ -7,7 +7,7 @@
 
 Das Projekt besteht aus einer eigenen Firmware für das Fahrradlicht *Lumos Firefly* und einer Mac-App zum Einstellen.
 
-**[⬇️ Fertige Firmware und Mac-App herunterladen](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v11)**
+**[⬇️ Fertige Firmware und Mac-App herunterladen](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v14)**
 
 ![Mac-App: einen Licht-Modus einstellen](bilder_claude/modus.png)
 
@@ -24,7 +24,10 @@ Vor jeder Fahrt das Licht von Hand einzuschalten, vergisst man leicht. Das Rad-T
 - **Eigene Licht-Modi:** fünf LEDs einzeln einstellbar, mit 11 Mustern, Helligkeit, Tempo und Versatz
 - **Strom sparen:** Die Lampe hört nur zu bestimmten Zeiten auf die Uhr, auf Wunsch passend zum Stundenplan im Kalender
 - **Akku im Blick:** Stand, Verlauf der letzten 7 Tage, Warnung und eine Vorhersage für morgen
+- **Akku-Reserve:** Wird der Akku unterwegs knapp, wird das Licht langsam dunkler, höchstens bis auf 30 %. So geht es nicht plötzlich aus
+- **Fahrten-Liste:** Die Mac-App zeigt, wann und wie lange du mit Licht gefahren bist und wie viel Akku das etwa gekostet hat
 - **Lade-Anzeige:** Auf dem Ladepad zeigt die Lampe, wie voll sie ist
+- **Akku auf dem iPhone:** Die Lampe meldet ihren Akku ans gekoppelte iPhone. [So geht’s](#akku-auf-dem-iphone)
 - **App in fünf Sprachen:** Deutsch, Englisch, Französisch, Spanisch und Italienisch. Sie nimmt die Sprache vom Mac, unter „Allgemein“ kannst du sie ändern
 - **Zurück zum Original:** [Anleitung](#zurück-zum-original), wie die Firmware von Lumos wieder drauf kommt
 - **Ganz aus:** kein Licht und kein Funk, bis man die Taste drückt oder die Lampe aufs Ladepad legt
@@ -32,6 +35,8 @@ Vor jeder Fahrt das Licht von Hand einzuschalten, vergisst man leicht. Das Rad-T
 | Zuhören nach Kalender | Akku-Verlauf |
 |---|---|
 | ![Zeiten aus dem Kalender](bilder_claude/kalender.png) | ![Akku-Verlauf](bilder_claude/akku.png) |
+
+![Fahrten-Liste in der Mac-App](bilder_claude/fahrten.png)
 
 *Die Bilder zeigen Beispieldaten.*
 
@@ -61,6 +66,22 @@ Die Mac-App braucht man nur zum Einstellen. Danach läuft alles ohne Mac.
 | 2 s halten, bei Blau loslassen | mit der Mac-App verbinden |
 | 5 s halten, bis alle Farben leuchten | Update-Modus |
 
+## Akku-Reserve und Fahrten
+
+**Akku-Reserve** (ab Firmware 14):
+
+- Unter etwa 30 % schätzt die Lampe beim Leuchten, wie lange der Akku mit diesem Modus noch reicht.
+- Ist es weniger als eine Stunde, wird das Licht in kleinen Schritten dunkler, höchstens bis auf 30 % der eingestellten Helligkeit. Erst wenn der Akku wirklich leer ist, geht es aus.
+- Während der Fahrt wird es nicht von selbst wieder heller. Beim nächsten Einschalten, nach einem Moduswechsel und beim Laden schätzt die Lampe neu.
+- Wie viel länger das Licht damit wirklich hält, ist noch nicht an einer echten Lampe gemessen.
+
+**Fahrten** (ab Firmware 14):
+
+- Die Lampe merkt sich die letzten 66 Fahrten. Pausen bis 5 Minuten zählen zur selben Fahrt, unter 3 Minuten Licht zählt nicht.
+- Die Liste steht in der Mac-App auf der Seite „Fahrten“. Sie bleibt in der Lampe und geht nirgendwohin.
+- Der Akkuverbrauch ist geschätzt, deshalb steht dort „etwa“.
+- Nach einem Neustart kennt die Lampe die Uhrzeit erst wieder, wenn sie sich mit der App verbindet. Fahrten davor können ohne Zeit bleiben.
+
 ## Beim Laden
 
 1. Leg die Lampe aufs Ladepad. Alle LEDs blinken einmal schwach den Akkustand: **einmal blinken = 10 %**. Legst du sie kurz danach noch einmal auf, kommt das nicht sofort wieder (höchstens einmal pro Stunde).
@@ -73,15 +94,54 @@ Die Mac-App braucht man nur zum Einstellen. Danach läuft alles ohne Mac.
 | 🟢 blinkt grün | 80 bis 94 % |
 | 🟢 leuchtet dauernd grün | ab 95 % |
 
+> [!IMPORTANT]
+> War der Akku ganz leer? Dann drück nach dem Auflegen einmal die Taste und schalte das Licht wieder aus. Sonst geht die Lampe nach 60 Minuten aus Sicherheitsgründen in den Update-Modus (sie blinkt blau).
+
 **Ohne Koppeln ablesen:** Auf dem Ladepad funkt die Lampe ihren Akkustand für alle in der Nähe aus.
 
 - **Mac-App:** Sie zeigt „Lädt: 50 %“, auch ohne Verbindung. Die App muss dafür offen sein.
 - **iPhone:** In nRF Connect heißt die Lampe unter „Scanner“ dann zum Beispiel „Firefly 50 %“.
 - Solange das läuft, findet die Uhr die Lampe nicht. Nimm sie vom Pad oder drück die Taste, dann sucht sie wieder normal.
 - In den ersten 2 Minuten nach einem Tastendruck macht die Durchsage Pause.
-- Im Batterien-Widget vom iPhone erscheint die Lampe nicht.
+- Die Durchsage läuft nur, solange das iPhone **nicht** mit der Lampe verbunden ist. Ist es verbunden, zeigt die Mac-App den Ladestand nicht mehr ohne Verbindung. Dann soll er auf dem iPhone stehen: [Akku auf dem iPhone](#akku-auf-dem-iphone).
 
 Ist die Mac-App verbunden, zeigt sie beim Laden einen Balken und „Seit dem Auflegen etwa +x %“.
+
+## Akku auf dem iPhone
+
+Ab Firmware 12 meldet die Lampe ihren Akku ans gekoppelte iPhone. Er soll dann unter Einstellungen → Bluetooth und im Batterien-Widget stehen.
+
+> [!NOTE]
+> Mit einer Lampe und einem iPhone hat es geklappt: Der Akkustand wird angezeigt. Apple verspricht das für selbst gebaute Geräte aber nicht. Vielleicht erscheint neben dem Akkustand nur das Bluetooth-Symbol und kein Ladesymbol.
+
+**Einmal koppeln (ab Firmware 13, mit der Mac-App):**
+
+1. iPhone: Einstellungen → Bluetooth öffnen. Steht dort schon „Firefly“? Dann auf das (i) tippen und **Dieses Gerät ignorieren** wählen.
+2. Lampe mit der Mac-App verbinden (Taste dreimal schnell drücken) und auf der Seite „Lampe“ oder „Akku“ auf **iPhone koppeln** klicken. Die kleine LED blinkt violett.
+3. In den nächsten **3 Minuten** auf dem iPhone unter „Andere Geräte“ auf „Firefly“ tippen und **Koppeln** bestätigen. Wird die LED grün, hat es geklappt.
+
+Das geht mit und ohne Ladepad. Ein Druck auf die Taste bricht das Koppeln ab.
+
+<details>
+<summary>Ohne Mac-App oder mit Firmware 12</summary>
+
+1. iPhone: Einstellungen → Bluetooth öffnen. Steht dort schon „Firefly“? Dann auf das (i) tippen und **Dieses Gerät ignorieren** wählen.
+2. Ist die Mac-App verbunden? Dann dort zuerst auf „Fertig“ klicken. Danach die Taste an der Lampe zweimal schnell drücken. Sie blinkt den Akkustand.
+3. Lampe aufs Ladepad legen und **2 Minuten** warten. So lange gehört sie noch der Uhr. In der Zeit nichts drücken, sonst fängt das Warten von vorne an.
+4. In den nächsten **4 Minuten** unter „Andere Geräte“ auf „Firefly“ tippen (die Prozentzahl steht dort nicht immer) und **Koppeln** bestätigen. Zu spät? Ab Schritt 2 wiederholen.
+
+</details>
+
+Danach verbindet sich das iPhone auf dem Ladepad normalerweise von selbst. Wenn nicht: die Lampe in den Bluetooth-Einstellungen antippen.
+
+**Wann ist die Lampe mit dem iPhone verbunden?**
+
+| Licht geht an durch | Verbindung zum iPhone |
+|---|---|
+| Rad-Training auf der Apple Watch | nur auf dem Ladepad. Vom Pad genommen, gehört die Lampe wieder der Uhr. Mitteilungen vom iPhone schalten kein Licht. |
+| iPhone-Mitteilung | dauernd, auch ohne Ladepad |
+
+Mit der Uhr als Auslöser macht die Verbindung auf dem Pad Pause, solange Licht oder Training an ist, und 2 Minuten lang nach einem Tastendruck.
 
 ## Selbst ausprobieren
 
@@ -90,10 +150,10 @@ Ist die Mac-App verbunden, zeigt sie beim Laden einen Balken und „Seit dem Auf
 **Vorher:** Besorg dir die Original-Firmware und notiere deine Version. [So geht’s](ZURUECK_ZUM_ORIGINAL_claude.md#schritt-1-original-datei-besorgen). Sie liegt hier nicht bei, weil sie Lumos gehört. Ohne sie kommst du nicht zurück zum Original.
 
 1. Lampe laden.
-2. `firefly_v11_dfu.zip` aus dem [Release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v11) aufs iPhone laden. Nicht entpacken.
+2. `firefly_v14_dfu.zip` aus dem [Release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v14) aufs iPhone laden. Nicht entpacken.
 3. In nRF Connect mit der Lampe verbinden (sie heißt `FFPVT`), auf das DFU-Symbol tippen und die Datei auswählen. Hast du schon eine ältere eigene Firmware drauf? Dann vorher die Taste 5 s halten, bis alle Farben leuchten. Die Lampe steht danach oft ohne Namen oder als `DfuTarg` in der Liste.
 4. Taste einmal kurz drücken. Das Licht muss angehen.
-5. `Firefly-Mac-App-1.9.zip` aus dem [Release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v11) laden, entpacken und `Firefly_1.9.app` öffnen (Mac mit Apple-Chip). macOS blockiert den ersten Start: Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“. Oder selbst bauen, dafür reichen Apples Command Line Tools:
+5. `Firefly-Mac-App-1.13.zip` aus dem [Release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v14) laden, entpacken und `Firefly_1.13.app` öffnen (Mac mit Apple-Chip). macOS blockiert den ersten Start: Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“. Oder selbst bauen, dafür reichen Apples Command Line Tools:
    ```bash
    cd mac_app_claude && ./app_bauen.sh
    ```
@@ -112,13 +172,13 @@ Du willst wieder die Firmware von Lumos? Kurz geht das so:
 
 **[➡️ Genaue Anleitung mit Hilfe bei Problemen](ZURUECK_ZUM_ORIGINAL_claude.md)**
 
-Das Zurückspielen von V1.26 hat an einer Lampe geklappt. Direkt von Firmware 10 oder 11 aus ist es noch nicht dokumentiert ausprobiert.
+Das Zurückspielen von V1.26 hat an einer Lampe geklappt. Direkt von Firmware 10, 11 oder 12 aus ist es noch nicht dokumentiert ausprobiert.
 
 ## Sicherheit
 
-- **Firmware 11 ist bisher nur im Simulator getestet**, noch nicht auf einer echten Lampe. Neu gegenüber Firmware 10 sind die Lade-Anzeige und die Akku-Durchsage. Firmware 10 läuft auf der Lampe, du findest sie im [Release v10](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v10).
+- **Firmware 14 läuft auf einer echten Lampe.** Die Akku-Reserve und der Knopf „iPhone koppeln“ sind bisher nur im Simulator getestet. Mit Firmware 12 auf einer echten Lampe bestätigt sind: Laden wird erkannt, die Mac-App verbindet sich, das iPhone koppelt sich und zeigt den Akku. Länger im Einsatz ist [Firmware 10](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v10).
 - Nur Pakete aus `firefly_v…` flashen. Die anderen Ordner sind alte Versuche.
-- In die Firmware ist ein Weg zurück in den Update-Modus eingebaut: Taste 5 s halten. Wird die Lampe lange nicht benutzt (30 Tage, ganz aus 90 Tage), geht sie von selbst in den Update-Modus. Nach dem Flashen passiert das schon nach 60 Minuten, wenn du nie die Taste drückst.
+- In die Firmware ist ein Weg zurück in den Update-Modus eingebaut: Taste 5 s halten. Wird die Lampe lange nicht benutzt (30 Tage, ganz aus 90 Tage), geht sie von selbst in den Update-Modus. Nach dem Flashen, oder wenn der Akku ganz leer war, passiert das schon nach 60 Minuten, wenn du nie die Taste drückst.
 - Bootloader und Bluetooth-Teil der Lampe werden nicht überschrieben. Ein Restrisiko bleibt trotzdem.
 - **Deutschland:** Scheinwerfer und Rücklicht dürfen am Fahrrad nicht blinken (§ 67 StVZO).
 
@@ -126,7 +186,7 @@ Das Zurückspielen von V1.26 hat an einer Lampe geklappt. Direkt von Firmware 10
 
 | Ordner / Datei | Inhalt |
 |---|---|
-| [`custom_fw_claude/firefly_v11/`](custom_fw_claude/firefly_v11/) | aktuelle Firmware in C, Simulator und Tests |
+| [`custom_fw_claude/firefly_v14/`](custom_fw_claude/firefly_v14/) | aktuelle Firmware in C, Simulator und Tests |
 | [`mac_app_claude/`](mac_app_claude/) | Mac-App in SwiftUI |
 | [`FINDINGS_claude.md`](FINDINGS_claude.md) | alles über Hardware, Pins und Versionen |
 | [`BLUETOOTH_BEFEHLE_claude.md`](BLUETOOTH_BEFEHLE_claude.md) | Befehle der Original-Firmware |
@@ -135,7 +195,7 @@ Das Zurückspielen von V1.26 hat an einer Lampe geklappt. Direkt von Firmware 10
 Firmware bauen und testen:
 
 ```bash
-cd custom_fw_claude/firefly_v11 && ./build.sh && ./test_alles.sh
+cd custom_fw_claude/firefly_v14 && ./build.sh && ./test_alles.sh
 ```
 
 Nötig sind `arm-none-eabi-gcc`, eine Python-Umgebung in `.venv` mit `capstone` und das Nordic nRF5 SDK 11.0.0 unter `nordic_sdk/nRF5_SDK_11.0.0/`. Die Tests führen die echte Firmware in einem Simulator aus, mit nachgespielter Uhr, iPhone und Mac.
