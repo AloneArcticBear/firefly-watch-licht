@@ -97,4 +97,4 @@ cd custom_fw_claude/firefly_v10 && ./build.sh && ./test_alles.sh
 
 Nötig sind `arm-none-eabi-gcc`, eine Python-Umgebung in `.venv` mit `capstone` und das Nordic nRF5 SDK 11.0.0 unter `nordic_sdk/nRF5_SDK_11.0.0/`. Die Tests führen die echte Firmware in einem Simulator aus, mit nachgespielter Uhr, iPhone und Mac.
 
-Firmware, App und Texte sind mit Hilfe von [Claude Code](https://claude.com/claude-code) entstanden.
+
