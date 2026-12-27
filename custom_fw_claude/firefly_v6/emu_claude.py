@@ -1,0 +1,596 @@
+#claude
+"""Fuehrt firefly_v6.bin Befehl fuer Befehl aus (Cortex-M4-Teilmenge) und spielt SoftDevice,
+Hardware, Watchdog und iPhone nach, dazu Mac und Uhr. Jeder unerlaubte Zugriff ist ein Fehler. Flasht nichts.
+Aufruf: ../../.venv/bin/python emu_claude.py firefly_v6.elf [Teil]"""
+import binascii, re, struct, subprocess, sys, zipfile, random
+from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_MCLASS
+from capstone.arm import *
+M = 0xFFFFFFFF
+STORE = 148
+LIGHTS = 1 << 9 | 1 << 10 | 1 << 8 | 1 << 12 | 1 << 13
+ADDR0 = bytes([1, 0x55, 0x66, 0x77, 0x88, 0x99, 0xC1])
+BASE, RAM0, RAM1, BOND = 0x1C000, 0x20002080, 0x20005670, 0x27000
+BOOT, BOOT_SP, BOOT_PC = 0x3C000, 0x20002C00, 0x3C5B5
+L = dict((k, int(v)) for k, v in (z.strip().split("=") for z in open("layout_claude.txt")))
+SYM = {p[2]: int(p[0], 16) for p in (z.split() for z in subprocess.check_output(["arm-none-eabi-nm", sys.argv[1]], text=True).splitlines()) if len(p) == 3}
+FW = zipfile.ZipFile("firefly_v6_dfu.zip").read("Chip_nRF52810_application.bin")
+class Fehler(Exception): pass
+def need(c, t):
+    if not c: raise Fehler(t)
+s32 = lambda x: x - (1 << 32) if x & 0x80000000 else x
+md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS); md.detail = True
+CC = {"eq": lambda c: c.Z, "ne": lambda c: not c.Z, "hs": lambda c: c.C, "cs": lambda c: c.C, "lo": lambda c: not c.C, "cc": lambda c: not c.C,
+      "mi": lambda c: c.N, "pl": lambda c: not c.N, "hi": lambda c: c.C and not c.Z, "ls": lambda c: not c.C or c.Z,
+      "ge": lambda c: c.N == c.V, "lt": lambda c: c.N != c.V, "gt": lambda c: not c.Z and c.N == c.V, "le": lambda c: c.Z or c.N != c.V}
+INV = {"eq": "ne", "ne": "eq", "hs": "lo", "lo": "hs", "cs": "cc", "cc": "cs", "mi": "pl", "pl": "mi", "hi": "ls", "ls": "hi", "ge": "lt", "lt": "ge", "gt": "le", "le": "gt"}
+SHIFT = {ARM_SFT_LSL: "lsl", ARM_SFT_LSR: "lsr", ARM_SFT_ASR: "asr", ARM_SFT_ROR: "ror"}
+REGS = {"sb": "r9", "sl": "r10", "fp": "r11", "ip": "r12"}
+SIZES = {"ldr": (4, 0), "ldrb": (1, 0), "ldrh": (2, 0), "ldrsb": (1, 1), "ldrsh": (2, 1), "str": (4, 0), "strb": (1, 0), "strh": (2, 0)}
+class Ins:
+    def __init__(s, code, pc):
+        i = next(md.disasm(code, pc), None); need(i, f"kein Befehl bei {pc:#x}")
+        s.pc, s.nx, s.txt = pc, pc + i.size, f"{i.mnemonic} {i.op_str}"
+        m = i.mnemonic.split(".")[0]; s.cond = None; s.S = i.update_flags; s.size = i.size
+        if m[0] == "b" and len(m) == 3 and m[1:] in CC: s.cond, m = m[1:], "b"
+        if s.S and m.endswith("s") and m not in ("mls",): m = m[:-1]
+        s.m, s.o, s.ops = m, [], i.op_str
+        for o in i.operands:
+            sh = (SHIFT.get(o.shift.type), o.shift.value) if o.shift.type else None
+            rn = lambda r: REGS.get(i.reg_name(r), i.reg_name(r)) if r else None
+            if o.type == ARM_OP_REG: s.o.append(("r", rn(o.reg), sh))
+            elif o.type == ARM_OP_IMM: s.o.append(("i", o.imm & M, sh))
+            elif o.type == ARM_OP_MEM: s.o.append(("m", rn(o.mem.base), rn(o.mem.index), o.mem.disp, sh if sh else (("lsl", o.mem.lshift) if o.mem.lshift else None)))
+            else: s.o.append(("x", None, None))
+        p = re.search(r"\], #(-?(?:0x)?[0-9a-f]+)$", s.ops); s.post = int(p.group(1), 0) if p else None; s.pre = s.ops.rstrip().endswith("]!")
+        s.wb = "!" in s.ops
+class CPU:
+    def __init__(c, uicr=BOOT, vec=(BOOT_SP, BOOT_PC)):
+        c.flash = {BOND + k: 0xFF for k in range(4096)}; c.cache = {}; c.rom = bytearray(FW); c.uicr = uicr; c.vec = vec
+        c.reason = 0; c.pressed = False; c.charging = False; c.volt = 850; c.n = 0; c.stackmin = RAM1; c.resets = []; c.svcs = set(); c.evq = []; c.socq = []
+        c.phone = None; c.enable_err = 0; c.ppi_err = 0; c.rnd = random.Random(1); c.boot()
+    # ---- Speicher
+    def boot(c):
+        c.ram = bytearray(c.rnd.randbytes(RAM1 - RAM0)); c.per = {}; c.out = 0; c.cnf = {}; c.gpregret = 0; c.sd = False; c.address = ADDR0; c.hnd = 14; c.db = {}; c.cccd = {}; c.h = {}; c.ad = c.sr = b'';
+        c.wdt = None; c.pwm = 0; c.tmr = False; c.gte = 0; c.ppi = {}; c.ppi_on = 0; c.miss = False; c.cnt = 0; c.duty4 = None; c.irq = 0; c.rtc = False; c.evq.clear(); c.socq.clear(); c.pend = None; c.adv = False; c.vtor = None; c.adc_n = 0
+        c.R = {f"r{i}": 0xDEAD0000 + i for i in range(13)}; c.R["sp"], pc = struct.unpack_from("<II", c.rom); c.R["lr"] = M; c.pc = pc & ~1
+        c.N = c.Z = c.C = c.V = False; c.it = []; c.state = "run"; c.msp_set = False
+    def rd(c, a, n=4):
+        if RAM0 <= a and a + n <= RAM1: return int.from_bytes(c.ram[a - RAM0:a - RAM0 + n], "little")
+        if BASE <= a and a + n <= BASE + len(c.rom): return int.from_bytes(c.rom[a - BASE:a - BASE + n], "little")
+        if BOND <= a and a + n <= BOND + 4096: return sum(c.flash[a + k] << 8 * k for k in range(n))
+        need(n == 4 and a % 4 == 0, f"Lesen {n} Byte bei {a:#x}")
+        if a == 0x10001014: return c.uicr
+        if a in (c.uicr, c.uicr + 4) and c.uicr < 0x80000: return c.vec[(a - c.uicr) // 4]
+        if a == 0x50000510: return (0 if c.pressed else 1 << 7) | (0 if c.charging else 1 << 4)
+        if a == 0x40000400: return c.reason
+        if a == 0x40010400: return int(c.wdt is not None)
+        if a in (0x40011100, 0x40007100, 0x40007104, 0x40007114, 0x4001C104, 0x40009548, 0xE000E100, 0xE000E410, 0xE000E414): return c.irq if a == 0xE000E100 else c.per.get(a, 0)
+        raise Fehler(f"unerlaubtes Lesen {a:#x}")
+    def wr(c, a, v, n=4):
+        v &= (1 << 8 * n) - 1
+        if RAM0 <= a and a + n <= RAM1: c.ram[a - RAM0:a - RAM0 + n] = v.to_bytes(n, "little"); return
+        need(n == 4 and a % 4 == 0, f"Schreiben {n} Byte bei {a:#x}")
+        if a == 0x50000508: need(v & ~0xE8000000 == 0, f"OUTSET {v:#x}"); c.out |= v
+        elif a == 0x5000050C: need(v & ~(0xE8000000 | LIGHTS) == 0, f"OUTCLR {v:#x}"); c.out &= ~v; need(c.out >> 27 & 1 or (c.out >> 29 == 7 and c.duty is None and not c.adv and not (c.phone and c.phone.conn)), "Versorgung aus, aber nicht in Ruhe")
+        elif 0x50000700 <= a < 0x50000780:
+            pin = (a - 0x50000700) // 4; need((pin in (8, 9, 10, 12, 13, 27, 29, 30, 31) and v == 3) or (pin in (4, 7) and v == 0xC), f"Pin {pin} = {v}"); c.cnf[pin] = v
+        elif a == 0x40000400: c.reason &= ~v
+        elif a == 0x4000051C: c.gpregret = v
+        elif a == 0x4001050C: need(c.wdt is None and v == 1, "WDT CONFIG")
+        elif a == 0x40010504: need(v == 131071, "WDT CRV")
+        elif a == 0x40010508: need(v == 1, "WDT RREN")
+        elif a == 0x40010000: c.wdt = 0
+        elif a == 0x40010600: need(v == 0x6E524635, "WDT RR"); c.wdt = 0
+        elif 0x4001C000 <= a < 0x4001D000: c.pwm_wr(a - 0x4001C000, v)
+        elif 0x40009000 <= a < 0x4000A000: c.tmr_wr(a - 0x40009000, v)
+        elif 0x40006000 <= a < 0x40007000: c.gte_wr(a - 0x40006000, v)
+        elif 0x40007000 <= a < 0x40008000: c.adc_wr(a - 0x40007000, v)
+        elif a == 0x40011100: c.per[a] = v
+        elif a == 0x40011508: need(v == 1023, "RTC PRESCALER")
+        elif a == 0x40011304: need(v == 1, "RTC INTEN")
+        elif a == 0x40011000: c.rtc = True
+        elif a in (0xE000E410, 0xE000E414): need((v >> (8 if a & 4 == 0 else 16)) & 0xFF == 0xC0, "Prio"); c.per[a] = v
+        elif a == 0xE000E100: need(v == 1 << 17 | 1 << 22, "ISER"); c.irq |= v
+        elif a == 0xE000E180: c.irq &= ~v
+        elif a == 0xE000E280: pass
+        elif a == 0xE000ED0C: need(v == 0x05FA0004, "AIRCR"); c.state = "SOFTRESET"
+        else: raise Fehler(f"unerlaubtes Schreiben {a:#x}={v:#x}")
+    def tmr_wr(c, r, v):                          # TIMER1 fuer den gelben Ring
+        B = 0x40009000; old = c.per.get(B + 0x540, 0); c.per[B + r] = v
+        if r == 0: need([c.per.get(B + x) for x in (0x504, 0x508, 0x510, 0x544, 0x200, 0x00C)] == [0, 0, 4, 1000, 2, 1], "TIMER1-Einstellung"); c.tmr = True
+        elif r == 0x10: c.tmr = False; c.miss = False
+        elif r == 0x540:
+            need(10 <= v <= 990, "TIMER1 CC0"); c.cnt = c.rnd.randrange(1000)
+            if c.tmr and v <= c.cnt < old: c.miss = True       # Ausschalt-Zeitpunkt verpasst
+        elif r == 0x48: c.per[B + 0x548] = c.cnt
+        else: need(r in (0x0C, 0x200, 0x504, 0x508, 0x510, 0x544), f"TIMER1 {r:#x}")
+    def gte_wr(c, r, v):
+        if r == 0x510: need(v in (0, 3 | 13 << 8), "GPIOTE"); c.gte = v
+        elif r == 0x60: need(c.gte, "GPIOTE aus"); c.miss = False
+        else: raise Fehler(f"GPIOTE {r:#x}")
+    def yellow(c):
+        need(not c.miss, "gelber Ring blitzt")
+        if not c.gte or not c.tmr or c.ppi_on != 3: return 0
+        need(c.ppi == {0: (0x40009140, 0x40006060), 1: (0x40009144, 0x40006030)}, "PPI"); return c.per[0x40009540] / 10
+    @property
+    def duty(c):
+        """Weiss, Rot rechts, Rot links, roter Ring, gelber Ring in Prozent; None = aus"""
+        y = c.yellow()
+        if c.duty4 is not None: need(c.out >> 27 & 1, "Licht ohne Versorgung")
+        if c.duty4 is None: need(not c.gte and not c.tmr and not c.ppi_on, "gelber Ring bleibt an"); return None
+        return c.duty4 + (y,)
+    def pwm_wr(c, r, v):
+        c.per[0x4001C000 + r] = v
+        if r == 4: c.per[0x4001C104] = 1; c.duty4 = None
+        elif r == 0x500:
+            c.pwm = v
+            if not v: c.duty4 = None
+        elif r == 8:
+            g = lambda x: c.per.get(0x4001C000 + x)
+            need(c.pwm == 1 and [g(x) for x in (0x560, 0x564, 0x568, 0x504, 0x508, 0x50C, 0x510, 0x514, 0x524, 0x528, 0x52C)] == [9, 10, 8, 0, 1000, 4, 2, 0, 4, 0, 0] and g(0x56C) == 12, "PWM-Einstellung")
+            w = [c.rd(g(0x520) + 2 * k, 2) for k in range(4)]; need(all(x <= 1000 for x in w), "PWM-Wert"); c.duty4 = tuple((1000 - x) / 10 for x in w)
+        else: need(r in (0x104, 0x504, 0x508, 0x50C, 0x510, 0x514, 0x520, 0x524, 0x528, 0x52C, 0x560, 0x564, 0x568, 0x56C), f"PWM {r:#x}")
+    def adc_wr(c, r, v):
+        B = 0x40007000; c.per[B + r] = v; g = lambda x: c.per.get(B + x)
+        if r == 0: need(g(0x500) == 1, "ADC aus"); c.per[B + 0x100] = 1
+        elif r == 4:
+            need([g(x) for x in (0x5F0, 0x5F4, 0x550, 0x554, 0x558, 0x630)] == [1, 0, 5, 0, 0x20400, 1], "ADC-Einstellung"); c.wr(g(0x62C), c.volt, 2); c.per[B + 0x104] = 1; c.adc_n += 1
+        elif r == 8: c.per[B + 0x114] = 1
+        else: need(r in (0x100, 0x104, 0x114, 0x500, 0x550, 0x554, 0x558, 0x5F0, 0x5F4, 0x62C, 0x630), f"ADC {r:#x}")
+    # ---- Rechenwerk
+    def g(c, r): return (c.cur.pc + 4) & M if r == "pc" else c.R[r]
+    def shf(c, v, sh):
+        if not sh or sh[0] is None: return v, c.C
+        k, n = sh
+        if n == 0: return v, c.C
+        if k == "lsl": return (v << n) & M, bool(v >> (32 - n) & 1) if n <= 32 else False
+        if k == "lsr": return v >> n, bool(v >> (n - 1) & 1)
+        if k == "asr": return (s32(v) >> n) & M, bool(s32(v) >> (n - 1) & 1)
+        return ((v >> n) | (v << (32 - n))) & M, bool(v >> (n - 1) & 1)
+    def val(c, o): return c.shf(c.g(o[1]), o[2]) if o[0] == "r" else (o[1], c.C)
+    def addr(c, o):
+        b = c.g(o[1])
+        if o[1] == "pc": b &= ~3
+        return (b + o[3] + (c.shf(c.R[o[2]], o[4])[0] if o[2] else 0)) & M
+    def nz(c, v): c.N, c.Z = bool(v >> 31), v == 0
+    def addc(c, x, y, ci, S):
+        t = x + y + ci; r = t & M
+        if S: c.nz(r); c.C = t > M; c.V = bool(~(x ^ y) & (x ^ r) >> 0 & 0x80000000)
+        return r
+    def go(c, v):
+        if v == 0xFFFFFFF9: c.state = "iret"; return c.pc
+        need(v & 1, f"Sprung ohne Thumb-Bit {v:#x}"); return v & ~1
+    def step(c):
+        pc = c.pc; i = c.cache.get(pc)
+        if i is None: need(BASE + 0x100 <= pc < BASE + len(c.rom), f"PC {pc:#x}"); i = c.cache[pc] = Ins(bytes(c.rom[pc - BASE:pc - BASE + 4]), pc)
+        c.cur = i; c.n += 1; m, o, nx, S, R = i.m, i.o, i.nx, i.S, c.R; cond = i.cond
+        if c.it:
+            cond = c.it.pop(0)
+            if i.size == 2: S = False
+        if cond and not CC[cond](c): c.pc = nx; return
+        if m in SIZES:
+            n, sg = SIZES[m]; a = c.addr(o[1]) if i.post is None else c.g(o[1][1])
+            if m[0] == "l":
+                v = c.rd(a, n)
+                if sg and v >> (8 * n - 1): v = (v - (1 << 8 * n)) & M
+            else: c.wr(a, R[o[0][1]], n)
+            if i.post is not None: R[o[1][1]] = (a + i.post) & M
+            elif i.pre: R[o[1][1]] = a
+            if m[0] == "l":
+                if o[0][1] == "pc": nx = c.go(v)
+                else: R[o[0][1]] = v
+        elif m in ("ldrd", "strd"):
+            a = c.addr(o[2]) if i.post is None else c.g(o[2][1]); need(a % 4 == 0, f"{i.txt}: {a:#x} schief")
+            if m == "ldrd": x, y = c.rd(a), c.rd(a + 4); R[o[0][1]], R[o[1][1]] = x, y
+            else: c.wr(a, R[o[0][1]]); c.wr(a + 4, R[o[1][1]])
+            if i.post is not None: R[o[2][1]] = (a + i.post) & M
+            elif i.pre: R[o[2][1]] = a
+        elif m in ("push", "pop", "ldm", "stm", "ldmia", "stmia", "stmdb"):
+            st = m in ("push", "pop"); b = "sp" if st else o[0][1]; rl = [x[1] for x in (o if st else o[1:])]; a = R[b]; need(a % 4 == 0, f"{i.txt} schief")
+            if m in ("push", "stmdb"): a -= 4 * len(rl); lo = a; end = a
+            else: lo = a; end = a + 4 * len(rl)
+            if m in ("push", "stm", "stmia", "stmdb"):
+                for k, r in enumerate(rl): c.wr(lo + 4 * k, R[r])
+                if st or i.wb: R[b] = end
+            else:
+                vs = [c.rd(lo + 4 * k) for k in range(len(rl))]
+                if st or (i.wb and b not in rl): R[b] = end
+                for r, v in zip(rl, vs):
+                    if r == "pc": nx = c.go(v)
+                    else: R[r] = v
+        elif m in ("add", "addw", "sub", "subw", "rsb", "adc", "sbc", "neg", "cmp", "cmn"):
+            if m == "neg": x, y = c.val(o[1])[0], 0; m = "rsb"
+            elif len(o) == 3: x, y = c.val(o[1])[0], c.val(o[2])[0]
+            else: x, y = c.val(o[0])[0], c.val(o[1])[0]
+            if o[-1][0] == "i" and len(o) == 3 and o[1][1] == "pc": x &= ~3
+            if m in ("add", "addw", "cmn"): r = c.addc(x, y, 0, S or m == "cmn")
+            elif m == "adc": r = c.addc(x, y, int(c.C), S)
+            elif m == "sbc": r = c.addc(x, ~y & M, int(c.C), S)
+            elif m == "rsb": r = c.addc(~x & M, y, 1, S)
+            else: r = c.addc(x, ~y & M, 1, S or m == "cmp")
+            if m not in ("cmp", "cmn"): R[o[0][1]] = r
+        elif m in ("mov", "movw", "mvn", "and", "orr", "eor", "bic", "orn", "tst", "teq"):
+            y, cy = c.val(o[-1])
+            if m in ("mov", "movw"): r = y
+            elif m == "mvn": r = ~y & M
+            else:
+                x = c.g(o[1][1]) if len(o) == 3 else c.g(o[0][1])
+                r = {"and": x & y, "tst": x & y, "orr": x | y, "eor": x ^ y, "teq": x ^ y, "bic": x & ~y, "orn": (x | ~y) & M}[m]
+            if S or m in ("tst", "teq"): c.nz(r); c.C = cy
+            if m not in ("tst", "teq"):
+                if o[0][1] == "pc": nx = c.go(r)
+                else: R[o[0][1]] = r
+        elif m in ("lsl", "lsr", "asr", "ror"):
+            x = c.g(o[1][1]) if len(o) == 3 else (c.g(o[0][1]) if o[1][2] is None else c.g(o[1][1])); q = o[-1]
+            k = q[1] if q[0] == "i" else (q[2][1] if q[2] else R[q[1]] & 0xFF); r, cy = c.shf(x, (m, k)) if k < 32 else (0, False)
+            if S: c.nz(r); c.C = cy
+            R[o[0][1]] = r
+        elif m in ("ubfx", "sbfx"):
+            r = R[o[1][1]] >> o[2][1] & (1 << o[3][1]) - 1
+            if m == "sbfx" and r >> o[3][1] - 1: r = (r - (1 << o[3][1])) & M
+            R[o[0][1]] = r
+        elif m in ("uxtb", "uxth", "sxtb", "sxth"):
+            n = 8 if m[-1] == "b" else 16; r = c.val(o[1])[0] & (1 << n) - 1; R[o[0][1]] = (r - (1 << n)) & M if m[0] == "s" and r >> n - 1 else r
+        elif m == "mul":
+            r = c.g(o[-2][1]) * c.g(o[-1][1]) & M; R[o[0][1]] = r
+            if S: c.nz(r)
+        elif m in ("mla", "mls"): p = R[o[1][1]] * R[o[2][1]]; R[o[0][1]] = (R[o[3][1]] + (p if m == "mla" else -p)) & M
+        elif m == "sdiv": sx_ = lambda v: v - (1 << 32) if v >> 31 else v; x_, d = sx_(R[o[1][1]]), sx_(R[o[2][1]]); q_ = abs(x_) // abs(d) if d else 0; R[o[0][1]] = (-q_ if (x_ < 0) != (d < 0) else q_) & M
+        elif m == "udiv": d = R[o[2][1]]; R[o[0][1]] = R[o[1][1]] // d if d else 0
+        elif m == "clz": R[o[0][1]] = 32 - R[o[1][1]].bit_length()
+        elif m == "b":
+            nx = o[0][1]
+            if nx == pc: c.state = "HANG"
+        elif m == "bl": R["lr"] = nx | 1; nx = o[0][1]
+        elif m == "blx": t = R[o[0][1]]; R["lr"] = nx | 1; nx = c.go(t)
+        elif m == "bx":
+            t = R[o[0][1]]
+            if t == c.vec[1]: c.state = "BOOTLOADER"; c.pc = t; return
+            nx = c.go(t)
+        elif m in ("cbz", "cbnz"): nx = o[1][1] if (R[o[0][1]] == 0) == (m == "cbz") else nx
+        elif m in ("tbb", "tbh"): idx = R[o[0][2]]; nx = pc + 4 + 2 * (c.rd(pc + 4 + idx, 1) if m == "tbb" else c.rd(pc + 4 + 2 * idx, 2))
+        elif m.startswith("it"): k = i.ops.strip(); c.it = [k] + [k if ch == "t" else INV[k] for ch in m[2:]]
+        elif m == "svc": c.pc = nx; c.svc(o[0][1]); return
+        elif m == "msr": need("msp" in i.ops, i.txt); R["sp"] = R[o[-1][1]]; c.msp_set = True; c.pc = nx; return
+        elif m in ("bfi", "bfc"):
+            q = o[-2][1]; k = ((1 << o[-1][1]) - 1) << q; R[o[0][1]] = R[o[0][1]] & ~k | (R[o[1][1]] << q & k if m == "bfi" else 0)
+        elif m == "adr": R[o[0][1]] = (((pc + 4) & ~3) + o[1][1]) & M
+        elif m in ("dsb", "isb", "nop"): pass
+        else: raise Fehler(f"Befehl fehlt im Simulator: {i.txt} @ {pc:#x}")
+        if c.msp_set: pass
+        elif RAM0 <= R["sp"] <= RAM1: c.stackmin = min(c.stackmin, R["sp"])
+        else: raise Fehler("Stack ausserhalb")
+        c.pc = nx
+    def intr(c, vec):
+        """Unterbrechung wie auf dem Chip: r0-r3, r12, lr, pc, Flags werden gesichert."""
+        save = (dict(c.R), c.pc, c.N, c.Z, c.C, c.V, c.it); c.R["sp"] = (c.R["sp"] - 32) & ~7; c.R["lr"] = 0xFFFFFFF9
+        for r in ("r0", "r1", "r2", "r3", "r12"): c.R[r] = c.rnd.getrandbits(32)
+        c.it = []; c.pc = c.rd(BASE + 4 * vec) & ~1; c.state = "run"
+        for _ in range(500):
+            c.step()
+            if c.state != "run": break
+        need(c.state == "iret", "Unterbrechung kehrt nicht zurueck"); now = c.R
+        c.R, c.pc, c.N, c.Z, c.C, c.V, c.it = save; need(all(now[f"r{k}"] == c.R[f"r{k}"] for k in range(4, 12)), "Register zerstoert"); c.state = "run"
+    # ---- SoftDevice
+    def buf(c, a, n, ram=False): need((RAM0 <= a and a + n <= RAM1) or (not ram and BASE <= a and a + n <= BASE + len(c.rom)), f"Zeiger {a:#x}"); return bytes(c.rd(a + k, 1) for k in range(n))
+    def put(c, a, d): c.buf(a, len(d), True); [c.wr(a + k, b, 1) for k, b in enumerate(d)]
+    def svc(c, n):
+        r = [c.R[f"r{k}"] for k in range(4)]; c.svcs.add(n); ret = 0; P = c.phone
+        if n >= 0x60 or n in (0x21, 0x22, 0x23, 0x28, 0x29, 0x48, 0x52): need(c.sd, f"SVC {n:#x} ohne SoftDevice")
+        if n == 0x11: c.sd = False
+        elif n == 0x21: need(r[0] == 3 and set(c.ppi) == {0, 1}, "PPI an"); ret = c.ppi_err; c.ppi_on |= 0 if ret else 3
+        elif n == 0x22: need(r[0] == 3, "PPI aus"); c.ppi_on &= ~3
+        elif n == 0x23: need(r[0] <= 1, "PPI-Kanal"); c.ppi[r[0]] = (r[1], r[2])
+        elif n == 0x13: c.vtor = r[0]; need(r[0] in (BASE, c.uicr) and not c.sd, "Vektortabelle")
+        elif n == 0x10: need(c.buf(r[0], 4) == bytes([0, 16, 2, 0]) and c.vtor == BASE and r[1] & 1, "sd_enable"); c.sd = True
+        elif n == 0x60:
+            e = c.buf(r[0], L["en_sz"]); need(e[L["en_vs"]] == 5 and e[L["en_per"]] == 1 and e[L["en_cen"]] == 0 and struct.unpack_from("<I", e, L["en_tab"])[0] == 0 and c.rd(r[1]) == RAM0, "ble_enable"); ret = c.enable_err
+        elif n == 0x7C: need(c.buf(r[1], r[2]) == b"Firefly", "Name")
+        elif n == 0x63: u = c.buf(r[0], 16); c.uuids = getattr(c, "uuids", {}); c.uuids[u] = 2 + len(c.uuids) if u not in c.uuids else c.uuids[u]; c.put(r[1], bytes([c.uuids[u]]))
+        elif n == 0x72: need(r[1] <= 31 and r[3] <= 31, "Werbedaten"); c.ad, c.sr = c.buf(r[0], r[1]), c.buf(r[2], r[3])
+        elif n == 0x73: e = c.buf(r[0], L["adv_ch"] + 1); c.adv_int, x0 = struct.unpack_from("<HH", e, L["adv_int"]); need(c.adv_int in (338, 874) and x0 == 0 and c.out >> 27 & 1, "Intervall"); need(not c.adv and not (P and P.conn), "adv doppelt"); c.adv = True
+        elif n == L["S_STOP"]: need(c.adv, "adv_stop"); c.adv = False
+        elif n == L["S_AGET"]: c.put(r[0], c.address)
+        elif n == L["S_ASET"]: need(r[0] == 0 and not c.adv, "Adresse"); c.address = c.buf(r[1], 7); need(c.address[0] == 1 and c.address[2:] == ADDR0[2:], "Adresse")
+        elif n == L["S_SVC"]: c.buf(r[1], 4); c.hnd += 1; c.wr(r[2], c.hnd, 2); need(r[0] == 1, "Dienst")
+        elif n == L["S_CHR"]:
+            md, at = c.buf(r[1], L["md_cccd"] + 4), c.buf(r[2], L["at_val"] + 4); g4 = lambda b, o: struct.unpack_from("<I", b, o)[0]; g2 = lambda b, o: struct.unpack_from("<H", b, o)[0]
+            pr = md[L["md_props"]]; uu = struct.unpack("<HB", c.buf(g4(at, L["at_uuid"]), 3)); perm = c.buf(g4(at, L["at_md"]), 3); il, ml = g2(at, L["at_il"]), g2(at, L["at_ml"]); need(il <= ml, "Laenge")
+            need(bool(perm[0] == 0x11) == bool(pr & 2) and bool(perm[1] == 0x11) == bool(pr & 8) and perm[2] == 1 | 1 << 1, f"Rechte {perm.hex()} {pr:#x}"); cc = g4(md, L["md_cccd"]); need(bool(cc) == bool(pr & 16), "CCCD")
+            if cc: need(c.buf(cc, 3) == bytes([0x11, 0x11, 2]), "CCCD-Rechte")
+            c.hnd += 2; v = c.hnd; c.db[v] = [uu[0], bytearray(c.buf(g4(at, L["at_val"]), il)), ml, pr]; k = 0
+            if cc: c.hnd += 1; k = c.hnd
+            c.put(r[3], struct.pack("<4H", v, 0, k, 0)); c.cccd[uu[0]] = k; c.h[uu[0]] = v
+        elif n == L["S_VSET"]: b = c.buf(r[2], 8); ln = struct.unpack_from("<H", b, L["v_len"])[0]; need(r[0] == 0xFFFF and r[1] in c.db and ln <= c.db[r[1]][2], "value_set"); c.db[r[1]][1] = bytearray(c.buf(struct.unpack_from("<I", b, L["v_p"])[0], ln))
+        elif n == L["S_HVX"]:
+            b = c.buf(r[1], 16); h = struct.unpack_from("<H", b, L["hx_h"])[0]; need(P and P.conn and r[0] == 0 and b[L["hx_t"]] == 1 and h in c.db, "hvx"); ln = c.rd(struct.unpack_from("<I", b, L["hx_n"])[0], 2); need(ln <= 20, "hvx-Laenge"); d = c.buf(struct.unpack_from("<I", b, L["hx_d"])[0], ln)
+            if c.db[h][0] in P.gsub: P.got_note(c.db[h][0], d)
+            else: ret = 8
+        elif n == 0x48: c.state = "sleep"
+        elif n == 0x52:
+            if c.socq: c.wr(r[0], c.socq.pop(0))
+            else: ret = 5
+        elif n == 0x61:
+            if not c.evq: ret = 5
+            else:
+                e = c.evq.pop(0); need(c.rd(r[1], 2) >= len(e) and r[0] % 4 == 0, "Ereignispuffer"); c.put(r[0], e); c.wr(r[1], len(e), 2)
+        elif n == 0x28: need(r[0] == 0x27, "falsche Flash-Seite!"); c.pend = ("e",)
+        elif n == 0x29: need(r[0] == BOND and r[2] * 4 == STORE and r[1] % 4 == 0, "falsches Flash-Ziel!"); c.buf(r[1], STORE, True); c.pend = ("w", r[1])
+        else: need(P is not None, f"SVC {n:#x}"); ret = P.svc(n, r)
+        c.R["r0"] = ret
+        for k in ("r1", "r2", "r3", "r12"): c.R[k] = c.rnd.getrandbits(32)
+    # ---- Zeit
+    def tick(c, n=1):
+        for _ in range(n):
+            k = 0
+            while c.state == "run":
+                c.step(); k += 1; need(k < 400000, "Endlosschleife")
+                if c.rtc and c.rnd.random() < .002 and c.state == "run" and not c.it: c.intr(38)      # Funk-Interrupt mitten im Code
+            if c.state in ("BOOTLOADER", "SOFTRESET"): return c.state
+            if c.wdt is not None:
+                c.wdt += 1
+                if c.wdt > 128: c.resets.append("WDT"); c.boot(); c.reason = 2; c.phone and c.phone.lost(); continue
+            else: need(c.state != "HANG", "HAENGT ohne Watchdog")
+            if c.state == "HANG": continue
+            if c.pend:
+                if c.pend[0] == "e": c.flash = {a: 0xFF for a in c.flash}
+                else:
+                    for q in range(STORE): b = c.rd(c.pend[1] + q, 1); need(c.flash[BOND + q] == 0xFF, "nicht geloescht"); c.flash[BOND + q] = b
+                c.pend = None; c.socq.append(2)
+            if c.rtc and c.irq >> 17 & 1: c.per[0x40011100] = 1; c.state = "run"; c.intr(33); need(c.per[0x40011100] == 0, "RTC-Ereignis")
+            c.state = "run"
+        return "ok"
+    def var(c, n): return s32(c.rd(SYM[n]))
+    def led(c): return "".join(x for x, p in (("B", 29), ("G", 30), ("R", 31)) if not c.out >> p & 1)
+    def flashes(c, n=256):
+        s = "";
+        for _ in range(n):
+            c.tick(); s += c.led() or "."
+        return s
+    def btn(c, n=5): c.pressed = True; c.tick(n); c.pressed = False; return c.tick(3)
+def rcrc(d):
+    x = 0xFFFF
+    for b in d:
+        x ^= b << 8
+        for _ in range(8): x = (x << 1 ^ 0x1021) & 0xFFFF if x & 0x8000 else x << 1
+    return x
+class Guest:
+    """Mac oder Uhr: nutzt die Dienste der Lampe"""
+    def __init__(p, c, kind): p.c = c; p.kind = kind; p.conn = False; p.gsub = set(); p.notes = []
+    def lost(p): p.conn = False; p.gsub = set()
+    ev = lambda p, *a, **k: Phone.ev(p, *a, **k)
+    def sees(p): return p.c.adv and (p.c.ad[4:5] == b"\x07" and p.c.ad[5:].hex() == "90d21e21d6cc108f7d4684000100" "4f85" and p.c.address[1] == 0x75 if p.kind == "mac" else p.c.ad == bytes.fromhex("020106" "03031618" "03198304") and p.c.address[1] == 0x45)
+    def connect(p): need(p.sees(), p.kind + " sieht die Lampe nicht"); p.c.phone = p; p.c.adv = False; p.conn = True; p.ev("CONNECTED"); p.c.tick(2)
+    def drop(p): p.lost(); p.ev("DISCONNECTED", conn=b"\0\0"); p.c.tick(2)
+    def write(p, h, d): p.ev("WRITE", L["wr_d"] + len(d), conn=b"\0\0", wr_h=struct.pack("<H", h), wr_op=b"\1", wr_len=struct.pack("<H", len(d)), wr_d=bytes(d)); p.c.tick(2)
+    def sub(p, u, on=1):
+        (p.gsub.add if on else p.gsub.discard)(u); p.write(p.c.cccd[u], bytes([on, 0]))
+    def cmd(p, *d): p.write(p.c.h[2], bytes(d)); p.c.tick(2); s = p.status(); need(s[12] == d[0], "Antwort fehlt"); return bool(s[13])
+    def got_note(p, u, d): p.notes.append((u, d))
+    def status(p): return [d for u, d in p.notes if u == 3][-1]
+    def read(p, u): need(p.c.db[p.c.h[u]][3] & 2, "nicht lesbar"); return bytes(p.c.db[p.c.h[u]][1])
+    def save(p, cfg):
+        for k in range(0, len(cfg), 18): need(p.cmd(0x10, k, *cfg[k:k + 18]), "Stueck")
+        x = rcrc(cfg); return p.cmd(0x11, x & 255, x >> 8)
+    def svc(p, n, r):
+        c = p.c; need(r[0] == 0 and p.conn, f"SVC {n:#x}: keine Verbindung")
+        if n == 0xA9: need(r[1:] == [0, 0, 0], "sys_attr")
+        elif n == 0x76: p.lost(); p.ev("DISCONNECTED", conn=b"\0\0")
+        elif n == 0x7F: need(r[1] == 0x85 if p.kind == "mac" else r[1] in (0, 0x85), "Kopplung"); p.pairing = r[1]
+        else: raise Fehler(f"SVC {n:#x} bei {p.kind}")
+        return 0
+class Phone:
+    """iPhone: Dienst 40..52, NS 42/43, CP 46, DS 49/50"""
+    def __init__(p, c): p.c = c; c.phone = p; p.conn = False; p.ltk = None; p.sub = set(); p.req = None; p.cp = 0; p.refused = 0; p.kicks = 0; p.keys = None; p.notes = {}; p.silent = 0; p.nreq = 0; p.gsub = set()
+    def lost(p): p.conn = False; p.sub = set()
+    def ev(p, name, size=48, **f):
+        e = bytearray(max(size, 48)); struct.pack_into("<HH", e, 0, L[name], len(e) - 4)
+        for k, v in f.items(): e[L[k]:L[k] + len(v)] = v
+        p.c.evq.append(bytes(e))
+    def sees(p): return p.c.adv and p.c.address == ADDR0 and p.c.ad[4:5] == b"\x15" and p.c.ad[5:].hex() == "d0002d121e4b0fa4994eceb531f40579"
+    def connect(p): need(p.sees(), "iPhone sieht die Lampe nicht"); p.c.phone = p; p.c.adv = False; p.conn = True; p.sub = set(); p.ev("CONNECTED"); p.c.tick()
+    def drop(p): p.lost(); p.ev("DISCONNECTED", conn=b"\0\0"); p.c.tick(2)
+    def pair(p): p.keys = None; p.ev("SEC_PARAMS"); p.c.tick(); return p.keys
+    def finish(p):
+        c = p.c; own, _ = p.keys; p.ltk = (bytes(range(1, 17)), 0x1234, b"ZUFALL!!")
+        k = bytearray(L["ek_sz"]); k[0:16] = p.ltk[0]; k[16] = 0x40; struct.pack_into("<H", k, L["ek_ediv"], p.ltk[1]); k[L["ek_rand"]:L["ek_rand"] + 8] = p.ltk[2]; c.put(own, bytes(k))
+        p.secure(); p.ev("AUTH", auth_status=bytes([0, 4, 2, 0, 1, 2])); c.tick(6)
+    def secure(p): p.ev("CONN_SEC", lvbyte=b"\x21\x10"); p.c.tick()
+    def resume(p, ediv=None):
+        p.connect(); p.got = None; p.ev("SEC_INFO", ediv=struct.pack("<H", ediv or p.ltk[1]), rand=p.ltk[2]); p.c.tick()
+        if p.got == p.ltk[0]: p.secure(); p.c.tick(8); return True
+        return False
+    def note(p, uid, title, text="", date="20261227T150000", flags=0, eid=0):
+        p.notes[uid] = (title.encode(), text.encode(), date.encode()); p.hvx(42, struct.pack("<BBBBI", eid, flags, 0, 1, uid)); p.c.tick(4)
+    def hvx(p, h, d): need(h in p.sub, "nicht abonniert"); p.ev("HVX", 18 + len(d), hvx_h=struct.pack("<H", h), hvx_t=b"\1", hvx_l=struct.pack("<H", len(d)), hvx_d=d)
+    def answer(p, q):
+        t = p.notes[struct.unpack_from("<I", q, 1)[0]]; r = q[:5] + b"\1" + struct.pack("<H", len(t[0][:32])) + t[0][:32] + b"\3" + struct.pack("<H", len(t[1][:32])) + t[1][:32] + b"\5" + struct.pack("<H", len(t[2])) + t[2]
+        for k in range(0, len(r), 20): p.hvx(49, r[k:k + 20])
+    def svc(p, n, r):
+        c = p.c
+        if n != 0x67: need(r[0] == 0 and p.conn, f"SVC {n:#x}: Verbindung {r[0]:#x}")
+        if n == 0xA9: need(r[1:] == [0, 0, 0], "sys_attr")
+        elif n == 0x7E: s = c.buf(r[1], L["sp_sz"]); need(s == bytes([s[0], 7, 16, 1, 2]) and s[0] & 1, "sec_params"); p.asked = True
+        elif n == 0x7F:
+            if r[1]: need(r[1] == 0x85 and r[2] == r[3] == 0, "Ablehnung"); p.refused += 1
+            else: s = c.buf(r[2], L["sp_sz"]); need(s[1:] == bytes([7, 16, 1, 2]), "sec_params"); p.keys = (c.rd(r[3] + L["k_own_enc"]), c.rd(r[3] + L["k_peer_id"])); need(all(p.keys), "Schluesselspeicher")
+        elif n == 0x86: need(r[2] == r[3] == 0, "sec_info"); p.got = c.buf(r[1], 16) if r[1] else None
+        elif n == 0x76: need(r[1] == 0x13, "Trenngrund"); p.kicks += 1; p.lost(); p.ev("DISCONNECTED", conn=b"\0\0")
+        elif n == 0x75: v = struct.unpack("<4H", c.buf(r[1], 8)); need(v == (160, 240, 3, 600), "Verbindungswerte"); p.cp += 1
+        elif n == 0x99: pass
+        elif n == 0x90:
+            u = struct.unpack("<HB", c.buf(r[2], 3)); need(r[1] == 1 and u[0] == 0xF431, "Dienst"); p.ev("SRV", srv_n=b"\1\0", srv_uuid=c.buf(r[2], 4), srv_h=struct.pack("<HH", 40, 52))
+        elif n == 0x92:
+            a, _ = struct.unpack("<HH", c.buf(r[1], 4)); U = {int.from_bytes(k[12:14], "little"): t for k, t in c.uuids.items()}
+            for h, u in ((42, 0x120D), (46, 0xD8F3), (49, 0xC6E9)):
+                if h - 1 >= a: p.ev("CHAR", chr_n=b"\1\0", chr_uuid=struct.pack("<HB", u, U[u]), chr_val=struct.pack("<H", h)); return 0
+            p.ev("CHAR", gstat=b"\x0a\x01")
+        elif n == 0x93:
+            a, b = struct.unpack("<HH", c.buf(r[1], 4)); hs = list(range(a, b + 1))[:4]
+            p.ev("DESC", 14 + 24, dsc_n=struct.pack("<H", len(hs)), dsc_0=b"".join(struct.pack("<HHBB", h, 0x2902 if h in (43, 50) else 0x2800, 1, 0) for h in hs))
+        elif n == 0x98:
+            w = c.buf(r[1], 12); need(w[L["w_op"]] == 1, "write_op"); h, ln = struct.unpack_from("<H", w, L["w_h"])[0], struct.unpack_from("<H", w, L["w_len"])[0]; d = c.buf(struct.unpack_from("<I", w, L["w_p"])[0], ln)
+            if h in (43, 50): need(d == b"\1\0", "CCCD"); p.sub.add(h - 1); p.ev("WRSP")
+            else:
+                need(h == 46 and len(d) == 12 and d[0] == 0 and d[5:] == bytes([1, 32, 0, 3, 32, 0, 5]), "Anfrage"); p.nreq += 1; p.ev("WRSP")
+                if p.silent: p.silent -= 1
+                else: p.answer(d)
+        else: raise Fehler(f"SVC {n:#x} unbekannt")
+        return 0
+def ok(t): print("OK  ", t)
+def start(**k): c = CPU(**k); p = Phone(c); c.tick(3); return c, p
+def lampe(c): return c.duty
+def mode(w=0, rr=0, rl=0, ring=0, yel=0, fx=(0, 0, 0, 0, 0), speed=16): return bytes([w, rr, rl, ring, yel, *fx, speed, 0])
+def config(modes, trigger=0, start_mode=0, count=None, auto=0, status=1, days=0, von=0, bis=0): return bytes([2, trigger, start_mode, count or len(modes), auto, status | days << 1, von, bis]) + b"".join(modes + [mode()] * (5 - len(modes)))
+def paired():
+    c, p = start(); p.connect(); c.tick(40); need(p.pair(), "Kopplung"); p.finish(); c.tick(8); need(p.sub == {42, 49}, "abonniert"); return c, p
+def setup(c):
+    """Taste 2 s halten, loslassen, Mac verbinden"""
+    c.btn(64); c.tick(6); m = Guest(c, "mac"); m.connect(); m.sub(3); return m
+def t_phone():
+    c, p = start(); need(p.sees() and c.wdt is not None and c.duty is None and set(c.cnf) == {4, 7, 8, 9, 10, 12, 13, 27, 29, 30, 31} and c.out >> 27 & 1 and not c.out & LIGHTS, "Start"); f = c.flashes(); need(set(f) == {"B", "."} and f.count("B") == 8, "blau: " + f); ok("Start, Pins, Funk an, blauer Blitz")
+    c, p = paired(); need(c.flashes(64).count("G") == 2, "gruen"); need(bytes(c.flash[BOND + k] for k in range(4)) == struct.pack("<I", 0x46463031), "Flash"); ok("iPhone koppeln, Schluessel im Flash, gruen")
+    p.note(1, "Firefly an", date="20261227T100000", flags=4); need(c.duty is None, "alter Befehl"); c.tick(330); need(p.cp == 1, "Strom sparen")
+    p.note(2, "Kurzbefehle", "Firefly an"); need(c.duty == (20, 0, 0, 20, 0), "an"); p.note(3, "Kurzbefehle", "Firefly aus"); need(c.duty is None and not c.out & LIGHTS, "aus"); p.note(4, "Firefly", "Anzeige"); need(c.duty is None, "Anzeige"); ok("Firefly an / aus wie in Version 2")
+    p.silent = 1; p.note(5, "Firefly an"); need(c.duty is None, "?"); c.tick(200); need(c.duty, "Wiederholung"); p.drop(); need(p.sees() and c.duty, "Trennung"); need(p.resume(), "Schluessel"); p.note(6, "Firefly aus", date="20261227T160000", flags=4); need(c.duty is None, "nachholen"); ok("Verlorene Antwort, Neuverbinden, Nachholen")
+    p.drop(); need(not p.resume(0x9999), "fremd"); need(p.pair() is None and p.refused == 1, "Fremdkopplung"); c.tick(61 * 32); need(p.kicks == 1, "Rauswurf"); p.connect(); c.btn(); need(c.duty and p.pair(), "Taste"); c.btn(); need(c.duty is None, "Taste aus"); ok("Fremde abgelehnt, nach Tastendruck koppelbar")
+def t_rescue():
+    c, p = start(); c.btn(); c.volt = 745; c.tick(11 * 32); f = c.flashes(64); need(c.duty and f.replace(".", "") == "BBBB" and "BB........BB" in f, "Doppelblitz " + f); c.volt = 700; c.tick(31 * 32); need(c.duty is None and c.var("bat_cut"), "Akku leer"); c.btn(); need(c.duty is None, "Sperre"); c.charging = True; c.tick(11 * 32); c.btn(); need(c.duty, "Laden"); ok("Akkuwarnung, Abschaltung, Laden")
+    c.pressed = True; need(c.tick(2 * 32) == "ok" and c.led() == "B" and c.duty, "Vorstufe"); need(c.tick(3 * 32 + 3) == "ok" and c.led() == "BGR" and c.duty is None, "halten"); c.pressed = False; r = c.tick(140)
+    need(r == "BOOTLOADER" and c.resets == ["WDT"] and c.gpregret == 0xB1 and c.R["sp"] == BOOT_SP and c.R["lr"] == M and c.wdt is None and c.vtor == BOOT and c.irq == 0, "Rueckweg " + r); ok("Taste 5 s halten -> Watchdog -> Bootloader (0xB1)")
+    for name, t, b in (("60 min", 3600, 0), ("30 Tage", 30 * 86400, 1)):
+        c, p = start()
+        if b: c.btn(); c.btn(); c.wr(SYM["ticks"], 13 * 3600 * 32); need(c.tick(200) == "ok" and not c.var("quit"), "zu frueh")
+        c.wr(SYM["ticks"], t * 32 - 20); need(c.tick(15) == "ok" and not c.var("quit"), "zu frueh"); need(c.tick(150) == "BOOTLOADER", name); ok(f"Zeitlimit {name} -> Bootloader")
+    c = CPU(); c.pressed = True; need(c.tick(1) == "BOOTLOADER" and c.gpregret == 0xB1, "Taste beim Start"); ok("Taste beim Einschalten -> Bootloader")
+    c = CPU(); c.enable_err = 4; need(c.tick(140) == "BOOTLOADER" and c.resets == ["WDT"], "Bluetooth-Fehler"); ok("Bluetooth startet nicht -> Bootloader")
+    c, p = start(); c.rom[SYM["app_poll"] - BASE:SYM["app_poll"] - BASE + 2] = b"\xfe\xe7"; c.cache.clear(); need(c.tick(140) == "BOOTLOADER", "Haenger"); ok("Programm haengt -> Bootloader")
+    for name, u, v in (("UICR leer", M, (0, 0)), ("Bootloader-Vektor leer", BOOT, (M, M))): c = CPU(u, v); c.pressed = True; need(c.tick(1) == "SOFTRESET" and c.gpregret == 0xB1, name); ok(name + " -> normaler Reset mit 0xB1")
+def t_mac():
+    c, p = paired(); m = Guest(c, "mac"); need(not m.sees(), "Mac ohne Taste"); m.write(c.h[2], b"\x02\x01\x00"); m.write(c.h[2], b"\x20DFU"); need(c.duty is None and not c.var("quit"), "Befehl ohne Einstell-Modus");  bond = bytes(c.flash[BOND + k] for k in range(36)); c.pressed = True; c.tick(60); need(c.led() == "B", "blau halten"); c.pressed = False; c.tick(6)
+    need(m.sees() and not p.conn, "Einstell-Modus"); m.connect(); m.sub(3); c.tick(3); need(c.led() == "BG", "tuerkis"); ok("Taste halten -> iPhone getrennt, Mac verbindet")
+    s = m.status(); need(len(s) == 20 and s[:3] == bytes([1, 6, 95]) and s[3] == 8 and s[5] == 1 and s[6] | s[7] << 8 == 850, "Status " + s.hex()); need(m.read(4) == bytes(c.rom[SYM["cfg_default"] - BASE:SYM["cfg_default"] - BASE + 68]), "Einstellungen lesen"); ok("Status und Einstellungen lesbar, Akku 95 %")
+    m.ev("SEC_PARAMS"); c.tick(2); need(m.pairing == 0x85, "Mac koppelt nicht")
+    need(m.cmd(3, *mode(50, 0, 0, 0, 30)) and c.duty == (50, 0, 0, 0, 30), "Ring gelb"); need(m.cmd(3, *mode(50, 0, 0, 30, 45)) and c.duty == (50, 0, 0, 30, 45) and m.status()[3] & 16, "beide Ringe"); need(m.cmd(3, *mode(50, 0, 0, 30)) and c.duty == (50, 0, 0, 30, 0), "Ring rot"); c.ppi_err = 6; need(m.cmd(3, *mode(10, yel=30)) and c.duty == (10, 0, 0, 0, 0), "PPI-Fehler: Gelb bleibt dunkel"); c.ppi_err = 0; need(m.cmd(4) and c.duty is None, "Vorschau aus"); need(not m.cmd(3, 1, 2), "kurzer Befehl"); need(not m.cmd(0x77), "unbekannt"); need(not m.cmd(0x20, 1, 2, 3) and not c.var("quit"), "DFU ohne Kennwort"); ok("Live-Vorschau, roter und gelber Ring getrennt, falsche Befehle abgelehnt")
+    new = config([mode(35, ring=10), mode(0, 80, 70, fx=(0, 1, 2, 0, 0), speed=10), mode(ring=45, yel=40, fx=(0, 0, 0, 1, 2))], start_mode=1, auto=2, status=0)
+    need(not m.cmd(0x10, 60, *range(18)) and not m.cmd(0x11, 0, 0) and m.read(4)[3] == 1, "falsche Pruefsumme"); need(m.save(new), "speichern"); c.tick(6); need(m.read(4) == new and m.status()[3] & 8, "zuruecklesen"); need(bytes(c.flash[BOND + k] for k in range(36)) == bond and bytes(c.flash[BOND + 76 + k] for k in range(68)) == new, "Flash"); ok("Einstellungen gespeichert, iPhone-Kopplung bleibt")
+    m.cmd(3, *mode(99)); m.drop(); need(c.duty is None and m.sees(), "Vorschau endet"); c.tick(121 * 32); need(not m.sees() and p.sees(), "zurueck"); need(p.resume(), "iPhone wieder da"); p.note(9, "Firefly an"); need(c.duty and c.duty[0] == 0 and c.duty[1] == 80 and c.duty[2] == 0, f"Startmodus {c.duty}"); c.tick(12); need(c.duty[1] == 0 and c.duty[2] == 70, "Wechselblinken"); ok("Nach 2 min wieder iPhone, Startmodus und Wechselblinken")
+    c.tick(118 * 32); need(c.duty is not None, "zu frueh aus"); c.tick(3 * 32); need(c.duty is None, "Abschaltzeit"); ok("Automatisch aus nach 2 min"); c.btn(); need(c.duty == (35, 0, 0, 10, 0), "M1"); c.btn(); need(c.duty[1] or c.duty[2], "M2"); c.btn(); need(c.duty == (0, 0, 0, 45, 0), "M3"); c.tick(17); need(c.duty == (0, 0, 0, 0, 40), "Ringe im Wechsel"); c.btn(); need(c.duty is None, "aus"); ok("Taste schaltet durch 3 Modi und aus")
+    c.tick(125 * 32); need(set(c.flashes(300)) == {"."}, "Status-LED dunkel"); ok("Status-LED auf Wunsch aus")
+    flash = dict(c.flash); c2 = CPU(); c2.flash = flash; c2.boot(); q = Phone(c2); q.ltk = p.ltk; c2.tick(3); need(q.resume(), "nach Neustart"); c2.btn(); need(c2.duty == (35, 0, 0, 10, 0), "Einstellungen nach Neustart"); ok("Alles ueberlebt einen Neustart")
+    m = setup(c2); lg = struct.unpack("<24I", m.read(5)); need([x & 255 for x in lg if x][0] == 1 and 11 in [x & 255 for x in lg], "Protokoll"); need(m.cmd(0x12) and m.read(4)[3] == 1, "Grundeinstellung"); need(m.cmd(0x21), "vergessen"); c2.tick(6); need(m.status()[5] == 0 and c2.flash[BOND] == 0xFF, "Kopplung weg"); m.write(c2.h[2], b"\x30"); c2.tick(8); need(not m.conn and q.sees(), "Ende"); ok("Protokoll, Grundeinstellung, Kopplung vergessen, Beenden")
+    m = setup(c2); m.write(c2.h[2], b"\x20DFU"); need(c2.tick(150) == "BOOTLOADER" and c2.gpregret == 0xB1, "Update-Modus vom Mac"); ok("Update-Modus vom Mac aus")
+def t_limits():
+    c, p = start(); m = setup(c); rnd = random.Random(7); share = (1, 2, 2, 8, 4, 2)
+    for k in range(60):
+        lv = [rnd.choice((0, 5, 33, 60, 100, 255)) for _ in range(5)]; fx = [rnd.randrange(6) for _ in range(5)]
+        if k % 3 == 0: lv[1] = lv[2] = 0
+        if k % 4 == 0: lv[3 + k // 4 % 2] = 0
+        if k < 18: lv = [[100, 0, 0, 100, 0], [100, 0, 0, 0, 100], [100] * 5][k // 6]; fx = [k % 6] * 5
+        sp = rnd.choice((0, 5, 8, 16, 21, 32)); x = mode(*lv, tuple(fx), sp); m.cmd(3, *x); m.cmd(4); m.cmd(3, *x)
+        n = max(sp, 5) * 8; a = [0.0] * 5; top = [0.0] * 5
+        for _ in range(n):
+            c.tick(); d = c.duty; need(d[3] + d[4] <= 100, "beide Ringe zu hell")
+            for q in range(5): a[q] += d[q]; top[q] = max(top[q], d[q])
+        red = lv[1] or lv[2]; two = lv[3] and lv[4]
+        for q in range(5):
+            lim = 40 if red else 50 if q == 4 else 100; cap = 100
+            if q > 2 and two: lim = 20 if red else 50; cap = 50
+            want = min(lv[q], cap, lim * share[fx[q]], 99 if q == 4 else 100); need(a[q] / n <= lim + .01, f"Grenze {lv} {fx} {q}: {a[q] / n}"); need(abs(top[q] - want) <= (want * .15 if fx[q] == 5 else 0), f"Helligkeit {lv} {fx} Kanal {q}: {top[q]} statt {want}")
+    ok("60 zufaellige Modi: Durchschnitt nie ueber der Grenze, beide Ringe zusammen nie mehr als einer")
+    v3 = bytes([1, 0, 1, 3, 45, 0, 0, 0]) + bytes([20, 0, 0, 25, 0, 0, 0, 0, 0, 16, 0, 0]) + bytes([0, 60, 50, 30, 0, 1, 2, 0, 1, 12, 0, 0]) + bytes([5, 0, 0, 40, 3, 0, 0, 1, 1, 9, 0, 0]) + bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0]) * 2
+    want = config([mode(20, ring=25), mode(0, 60, 50, 0, 30, (0, 1, 2, 0, 0), 12), mode(5, yel=40, fx=(3, 0, 0, 0, 1), speed=9)], start_mode=1, auto=45, status=0)
+    h = 0x811C9DC5
+    for b in v3: h = (h ^ b) * 16777619 & M
+    for name, z, soll in (("gueltig", h, want), ("beschaedigt", h ^ 1, bytes(c.rom[SYM["cfg_default"] - BASE:SYM["cfg_default"] - BASE + 68]))):
+        d = CPU(); d.flash.update({BOND + 72 + k: b for k, b in enumerate(struct.pack("<I", 0x46464331) + v3 + struct.pack("<I", z))}); d.boot(); Phone(d); d.tick(3); q = setup(d); need(q.read(4) == soll, f"Firmware 3 {name}: {q.read(4).hex()}")
+    ok("Gespeicherte Modi aus Firmware 3 werden uebernommen, beschaedigte ersetzt")
+def t_watch():
+    c, p = start(); m = setup(c); need(m.save(config([mode(30, ring=30)], trigger=1)), "speichern"); m.write(c.h[2], b"\x30"); c.tick(8); w = Guest(c, "uhr"); need(w.sees() and not p.sees(), "Uhr sieht Sensor"); w.connect(); c.tick(64); need(c.duty is None and c.led() in ("", "G"), "nur verbunden"); w.sub(0x2A5B); need(c.duty == (30, 0, 0, 30, 0), "Training an"); c.tick(100); need([x for x in w.notes if x[0] == 0x2A5B][-1][1] == b"\2\0\0\0\0", "Messwert"); ok("Uhr abonniert Sensor -> Licht an")
+    w.drop(); c.tick(20 * 32); need(c.duty, "kurzer Abriss"); w.connect(); w.sub(0x2A5B); c.tick(40 * 32); need(c.duty, "bleibt an"); w.sub(0x2A5B, 0); c.tick(31 * 32); need(c.duty is None, "Training aus"); ok("Kurzer Abriss egal, Training zu Ende -> Licht aus")
+    w.sub(0x2A5B); c.btn(); need(c.duty is None, "Taste"); c.tick(200); need(c.duty is None, "bleibt aus"); m = None; c.btn(64); c.tick(80); need(Guest(c, "mac").sees(), "Einstell-Modus trotz Uhr"); ok("Taste und Einstell-Modus gehen auch mit der Uhr")
+def jump(c, sec, more=0):
+    """Uhr der Lampe (ticks) vorstellen; Woche der Lampe laeuft mit"""
+    t = c.rd(SYM["ticks"]); c.wr(SYM["ticks"], t + int(sec * 32) & M); return c.tick(8 + more)
+def t_times():
+    H = 3600; MO = 0; wk = lambda d, h, m=0: d * 86400 + h * H + m * 60
+    c, p = start(); m = setup(c); need(m.save(config([mode(30, ring=30)], trigger=1, days=0b0011111, von=17 * 4, bis=19 * 4 + 2)), "speichern"); need(m.read(4)[5:8] == bytes([1 | 31 << 1, 68, 78]), "Felder")
+    need(m.status()[14] == 0 and not m.cmd(0x31, 1, 2), "falsche Zeit"); need(m.cmd(0x31, *struct.pack("<I", wk(0, 12))) and m.status()[14] == 1, "Uhr"); t0 = c.rd(SYM["ticks"]); now = lambda: wk(0, 12) + (c.rd(SYM["ticks"]) - t0) / 32
+    m.write(c.h[2], b"\x30"); c.tick(8); w = Guest(c, "uhr"); need(w.sees(), "10 min nach der Taste wach"); jump(c, 601); need(not c.adv and not c.out >> 27 & 1 and set(c.flashes(300)) == {"."}, "Ruhe"); n = len(c.svcs); c.svcs.clear(); a0 = c.adc_n; c.tick(400); need(c.svcs <= {0x48, 0x52, 0x61} and c.adc_n == a0, f"in Ruhe kein Funk, kein Messen {c.svcs}"); ok("Ausserhalb der Zeit: Funk, LED und Versorgung aus")
+    jump(c, wk(0, 16, 59) - now()); need(not c.adv, "zu frueh"); c.tick(62 * 32); need(w.sees() and c.adv_int == 338 and c.out >> 27 & 1, "17 Uhr wach"); c.tick(181 * 32); need(c.adv and c.adv_int == 874, "langsamer funken"); w.connect(); w.sub(0x2A5B); need(c.duty == (30, 0, 0, 30, 0), "Training"); ok("Zur eingestellten Zeit wach, Uhr schaltet das Licht ein")
+    jump(c, wk(0, 20) - now()); need(c.duty and w.conn, "Fahrt laeuft weiter"); w.drop(); c.tick(20 * 32); need(c.adv and c.duty, "kurzer Abriss nach Ende"); c.tick(12 * 32); need(c.duty is None and not c.adv and not c.out >> 27 & 1, "danach Ruhe"); ok("Fahrt ueber das Ende hinaus: Licht bleibt an, danach Ruhe")
+    c.btn(); need(c.duty and c.out >> 27 & 1, "Taste in Ruhe"); c.tick(4); need(w.sees(), "Taste weckt"); c.btn(); need(c.duty is None, "aus"); jump(c, 590); need(c.adv, "noch wach"); jump(c, 12); need(not c.adv, "wieder Ruhe"); m = setup(c); need(m.read(4)[5] == 63, "Einstell-Modus aus der Ruhe"); m.write(c.h[2], b"\x30"); c.tick(8); ok("Taste weckt fuer 10 min, Einstell-Modus geht immer")
+    jump(c, wk(5, 18) - now()); need(not c.adv, "Samstag aus"); jump(c, wk(7, 17, 1) - now()); need(c.adv, "naechsten Montag wieder"); ok("Wochentage stimmen, auch ueber das Wochenende")
+    rnd = random.Random(3); st = SYM["store"] + 76
+    for k in range(150):
+        d, a, b = rnd.randrange(1, 128), rnd.randrange(96), rnd.randrange(96); a, b = (a, a) if k % 10 == 0 else (a, 0) if k % 10 == 1 else (a, b)
+        c.ram[st + 5 - RAM0:st + 8 - RAM0] = bytes([1 | d << 1, a, b]); c.wr(SYM["t_use"], c.rd(SYM["ticks"])); jump(c, 700 + rnd.randrange(86400)); t = now() % 604800
+        soll = any(d >> i & 1 and i * 86400 + a * 900 <= x < i * 86400 + (b + (96 if b <= a else 0)) * 900 for i in range(7) for x in (t, t + 604800)); need(c.adv == soll, f"Zeit {d:07b} {a} {b} {t}: {c.adv}")
+    ok("150 zufaellige Zeiten, auch ueber Mitternacht")
+    c.ram[st + 5 - RAM0:st + 8 - RAM0] = bytes([3, 0, 1]); c.wr(SYM["t_use"], c.rd(SYM["ticks"])); jump(c, wk(8, 12) - now() % 604800); need(not c.out >> 27 & 1, "Ruhe vor Limit"); jump(c, 30 * 86400); need(c.tick(150) == "BOOTLOADER" and c.gpregret == 0xB1, "Rueckweg aus der Ruhe")
+    c, p = start(); m = setup(c); m.save(config([mode(30)], trigger=1, days=1, von=0, bis=4)); m.cmd(0x31, *struct.pack("<I", wk(2, 12))); m.write(c.h[2], b"\x30"); jump(c, 700); need(not c.out >> 27 & 1, "Ruhe"); c.pressed = True; r_ = c.tick(5 * 32 + 150); need(r_ == "BOOTLOADER", "5 s halten in der Ruhe"); ok("Rueckweg in den Bootloader klappt auch aus der Ruhe")
+    c, p = paired(); c.tick(340); need(c.var("seeded"), "eingelesen"); m = setup(c); need(m.save(config([mode(20)], days=127, von=8 * 4, bis=20 * 4)) and m.cmd(0x31, *struct.pack("<I", wk(2, 21))), "iPhone-Zeiten"); m.write(c.h[2], b"\x30"); c.tick(8); need(p.resume(), "verbunden"); jump(c, 700); need(not p.conn and not c.adv, "iPhone getrennt"); jump(c, 11 * H); need(p.resume(), "morgens"); p.note(50, "Firefly an", date="20261230T030000", flags=4); c.tick(20); need(c.duty is None, "alter Befehl aus der Nacht"); c.tick(330); p.note(51, "Firefly an", date="20261230T081500"); need(c.duty, "neuer Befehl"); ok("iPhone: nachts getrennt, alte Befehle werden nicht nachgeholt")
+    c, p = start(); c.wr(SYM["store"] + 72 + 4 + 4, c.rd(SYM["store"] + 80) & 0xFFFF00FF | 0xFF << 8); jump(c, 9 * H); need(c.adv, "ohne Uhrzeit immer wach"); ok("Ohne Uhrzeit hoert die Lampe immer zu")
+    c, p = paired(); c.btn(); c.btn(); c.tick(340)
+    for k in range(3): jump(c, 25 * 86400); need(not c.var("quit"), "30 Tage zu frueh"); p.note(60 + 2 * k, "Firefly an", date=f"2027010{k + 1}T100000"); need(c.duty, "an"); p.note(61 + 2 * k, "Firefly aus", date=f"2027010{k + 1}T110000"); need(c.duty is None, "aus")
+    jump(c, 29 * 86400); need(not c.var("quit"), "zu frueh"); jump(c, 2 * 86400); need(c.var("quit"), "Zeitlimit bleibt"); ok("Zeitlimit zaehlt ab der letzten Benutzung")
+def plan_cmds(m, base, laenge, w, crc=None):
+    b = b"".join(struct.pack("<HH", *x) for x in w); r_ = all([m.cmd(0x32, i // 4, *b[i:i + 16]) for i in range(0, len(b), 16)])
+    return r_ and m.cmd(0x33, len(w), *struct.pack("<IHH", base, laenge, binascii.crc_hqx(b, 0xFFFF) if crc is None else crc))
+def t_plan():
+    """Plan aus dem Kalender: gegen eine einfache Rechnung in Python pruefen"""
+    D = 1440; T0 = 1092 * 7 * 86400 // 7 + 6 * 86400 + 16 * 3600   # irgendein Sonntag, 16 Uhr
+    c, p = start(); m = setup(c); need(m.save(config([mode(30, ring=30)], trigger=1)), "speichern"); w = [(D + 405, D + 495), (D + 780, D + 840), (2 * D + 405, 2 * D + 495)]
+    need(not m.cmd(0x32, 0, 1, 2, 3) and not m.cmd(0x32, 126, *bytes(16)) and not m.cmd(0x32, 128, *bytes(4)) and not m.cmd(0x32, 0), "falsche Stuecke")
+    base = T0 - 16 * 3600; need(plan_cmds(m, 0, 5 * D, w), "Plan"); need(m.status()[14:16] == bytes(2), "ohne Uhr gilt kein Plan"); need(plan_cmds(m, base, 5 * D, w), "Plan"); need(m.cmd(0x31, *struct.pack("<I", T0)), "Uhr"); t0 = c.rd(SYM["ticks"]); now = lambda: T0 + (c.rd(SYM["ticks"]) - t0) / 32
+    need(m.status()[15] == 5, f"Tage {m.status()[15]}"); need(not plan_cmds(m, base, 5 * D, w, 1) and m.status()[15] == 0, "Pruefsumme"); need(not plan_cmds(m, base, 5 * D, [(5, 5)]) and not plan_cmds(m, base, 100, [(5, 101)]) and not plan_cmds(m, base, 65535, []), "unsinnige Zeiten"); need(plan_cmds(m, base, 5 * D, w), "Plan")
+    need(m.cmd(0x32, 0, *struct.pack("<HH", *w[0])) and m.status()[15] == 0, "halber Plan gilt nicht"); need(plan_cmds(m, base, 5 * D, w), "Plan"); ok("Plan uebertragen, Fehler werden abgelehnt")
+    m.write(c.h[2], b"\x30"); c.tick(8); jump(c, 601); need(not c.adv and not c.out >> 27 & 1, "Ruhe am Sonntag"); at = lambda d, mi: jump(c, base + (d * D + mi) * 60 - now())
+    at(1, 404); need(not c.adv, "6:44"); c.tick(62 * 32); u = Guest(c, "uhr"); need(u.sees(), "6:45 wach"); u.connect(); u.sub(0x2A5B); need(c.duty == (30, 0, 0, 30, 0), "Schulweg: Licht"); at(1, 500); need(c.duty and u.conn, "spaet dran: Licht bleibt"); u.drop(); c.tick(33 * 32); need(c.duty is None and not c.adv, "in der Schule Ruhe"); at(1, 781); need(c.adv, "Heimweg"); at(1, 840.2); need(not c.adv, "danach Ruhe"); ok("Schulweg: wach vor der ersten und nach der letzten Stunde")
+    at(4, 1439.5); need(not c.adv, "letzter Tag"); at(5, 0.2); need(c.adv, "Plan abgelaufen: immer zuhoeren"); ok("Abgelaufener Plan: Lampe hoert wieder immer zu")
+    rnd = random.Random(8)
+    for k in range(12):
+        c, p = start(); m = setup(c); days = rnd.choice((0, 0, 0b1000001)); m.save(config([mode(20)], trigger=1, days=days, von=32, bis=80)); n = rnd.choice((0, 1, 5, 84, 128)); L_ = rnd.randrange(2000, 45 * D + 1); e = sorted(rnd.sample(range(L_ + 1), 2 * n)); w = list(zip(e[::2], e[1::2])); T0 = rnd.randrange(10 ** 8); base = T0 - rnd.randrange(86400)
+        need(m.cmd(0x31, *struct.pack("<I", T0)), "Uhr"); t0 = c.rd(SYM["ticks"]); need(plan_cmds(m, base, L_, w), f"Plan {n}"); need(m.status()[15] == -(-(L_ - (int(now()) - base) // 60) // D), "Tage"); m.write(c.h[2], b"\x30"); c.tick(8); jump(c, 700)
+        for _ in range(25):
+            c.wr(SYM["t_use"], c.rd(SYM["ticks"])); jump(c, rnd.randrange(60, 5 * 86400)); mi = (now() - base) / 60; wo = now() % 604800; soll = any(a <= mi < b for a, b in w) if mi < L_ else not days or (wo // 86400 in (0, 6) and 32 <= wo % 86400 / 900 < 80)
+            if min([9] + [abs(mi - x) for x in e + [L_]]) > .02 and min(wo % 900, 900 - wo % 900) > 1: need(c.adv == soll, f"Plan {k}: Minute {mi}, {c.adv}")
+    ok("12 zufaellige Plaene, 300 Zeitpunkte, auch nach Ablauf")
+    c, p = start(); m = setup(c); m.save(config([mode(20)], trigger=1)); m.cmd(0x31, *struct.pack("<I", T0)); need(plan_cmds(m, T0, D, []), "leerer Plan"); m.write(c.h[2], b"\x30"); c.tick(8); jump(c, 700); need(not c.adv, "Ferien: Ruhe"); c.btn(); need(c.duty, "Taste in den Ferien"); m = setup(c); need(m.status()[15] == 1 and plan_cmds(m, 0, 0, []) and m.status()[15] == 0, "loeschen"); m.write(c.h[2], b"\x30"); c.tick(8); c.btn(); jump(c, 700); need(c.adv, "ohne Plan immer"); ok("Leerer Plan ruht, geloeschter Plan hoert immer zu")
+def t_phase():
+    """Das gemeldete fx muss genau zu dem passen, was die Lampe zeigt (Rechnung wie in der Mac-App)"""
+    c, p = start(); m = setup(c); rnd = random.Random(5)
+    for k in range(25):
+        lv = [rnd.choice((0, 30, 80)), 0, 0, rnd.choice((0, 40)), rnd.choice((0, 45))]; fx = [rnd.randrange(6) for _ in range(5)]; sp = rnd.randrange(5, 60); m.cmd(3, *mode(*lv, tuple(fx), sp)); share = (1, 2, 2, 8, 4, 2); n0 = len(m.notes)
+        for _ in range(70):
+            c.tick()
+            if len(m.notes) == n0: continue
+            n0 = len(m.notes); t = struct.unpack_from("<I", m.status(), 16)[0]; n = sp * 2; q = t % n
+            for i in range(5):
+                lim = 50 if i == 4 else 100; cap = 100
+                if i > 2 and lv[3] and lv[4]: lim = cap = 50
+                v = min(lv[i], cap, lim * share[fx[i]]); x = (q if q < n // 2 else n - q) * 200 // n
+                w = [v, v if q < n // 2 else 0, 0 if q < n // 2 else v, v if q < n // 8 else 0, v if q < n // 8 or n // 4 <= q < n // 4 + n // 8 else 0, v * x * x // 10000][fx[i]]; c_ = c.duty_vor[i] if hasattr(c, "duty_vor") else None
+                need(w == round(c.duty[i]), f"Takt {lv} {fx} {sp} t={t} Kanal {i}: Bild {w}, Lampe {c.duty[i]}")
+    ok("Gemeldeter Takt passt genau zum Licht (25 Effekte)")
+def t_live():
+    """Gegenstelle fuer die Mac-App: Zeilen W/R/T/M, Antworten A/V/N/L/D/B/C"""
+    c, p = start(); m = setup(c); seen = 0; last = None; say = lambda *x: print(*x, flush=True); say("C"); on = True; done = False
+    for z in sys.stdin:
+        a = z.split(); r = "ok"
+        if done: continue
+        if a[0] == "W" and a[1][:2] == "31":
+            import datetime; d_ = struct.unpack("<I", bytes.fromhex(a[1][2:]))[0] - (datetime.datetime.now() - datetime.datetime(2024, 1, 1)).total_seconds(); need(abs(d_) <= 2, f"Uhrzeit falsch um {d_} s"); say("Uhrzeit der App stimmt")
+        if a[0] == "W" and m.conn: m.write(c.h[2], bytes.fromhex(a[1])); say("A")
+        elif a[0] == "R" and m.conn: say("V", a[1], m.read(int(a[1])).hex())
+        elif a[0] == "T": r = c.tick(int(a[1]))
+        elif a[0] == "P": k_ = c.rd(SYM["plan_n"]) & 0xFF; say("P", c.rd(SYM["plan0"]), c.rd(SYM["plan_len"]) & 0xFFFF, *(f"{v & 0xFFFF}-{v >> 16}" for v in (c.rd(SYM["plan"] + 4 * i) for i in range(k_))))
+        elif a[0] == "M": m = setup(c); seen = 0; on = True; say("C")
+        for u, d in m.notes[seen:]:
+            if u == 3: say("N", d.hex())
+        seen = len(m.notes)
+        if on and not m.conn: on = False; say("D")
+        if r == "BOOTLOADER": done = True; say("B")
+        q = "-" if c.duty is None else ",".join(f"{x:g}" for x in c.duty)
+        if q != last: last = q; say("L", q)
+if __name__ == "__main__": globals()["t_" + sys.argv[2]]()

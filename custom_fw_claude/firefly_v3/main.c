@@ -1,0 +1,1092 @@
+/* #claude
+ * Firefly-Firmware 3 (nRF52, S132 v2.0, App-Base 0x1C000). Einstellbar mit der Mac-App "Firefly".
+ *
+ * Die Lampe kann nur EINE Verbindung halten. Darum gibt es drei Rollen mit je eigener Bluetooth-Adresse:
+ *   PHONE  iPhone, liest Mitteilungen (ANCS): "Firefly an" / "Firefly aus"
+ *   WATCH  Versuch: tut so, als waere sie ein Trittfrequenz-Sensor. Uhr abonniert -> Licht an
+ *   SETUP  Einstell-Modus fuer den Mac. Nur per Taste erreichbar, das ist der Zugriffsschutz.
+ *
+ * Taste kurz: naechster Modus, nach dem letzten aus. 1,5 s halten (blau) und loslassen: Einstell-Modus.
+ * 5 s halten (alle Farben): Update-Modus nach weiteren ~4 s.
+ * Status-LED blitzt: blau = nicht verbunden, rot = verbunden aber nicht bereit, gruen = bereit,
+ * Doppelblitz = Akku unter ca. 20 %. Tuerkis = Einstell-Modus (blinkt: wartet, dauernd: Mac verbunden).
+ *
+ * Rueckweg: Ein Watchdog (4 s) laeuft ab der ersten Zeile. Absturz, Haenger, Taste halten und
+ * das Zeitlimit enden alle im Watchdog-Reset; der naechste Start springt dann in den Bootloader.
+ * Flash: schreibt nur Seite 0x27000 (liegt im Codebereich der Stock-App, nicht in deren Einstellungen).
+ */
+#include <stdint.h>
+#include <stddef.h>
+#ifndef HOST_TEST
+/* Eigenes SVCALL: noipa + "memory", damit neue GCC-Versionen Argumente und Rueckgabepuffer nicht wegoptimieren. */
+#define SVCALL(number, return_type, signature) \
+    _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wreturn-type\"") \
+    __attribute__((naked, noipa, unused)) static return_type signature \
+    { __asm__ volatile("svc %0\n bx lr" :: "i"((int)(number)) : "r0", "memory"); } \
+    _Pragma("GCC diagnostic pop")
+#endif
+#include "nrf_sdm.h"
+#include "nrf_soc.h"
+#include "ble.h"
+#include "ble_hci.h"
+
+#ifdef HOST_TEST
+uint32_t rd(uint32_t a); void wr(uint32_t a, uint32_t v);
+const void *flash_ptr(uint32_t a);
+#define PTR32(p) 0x20003000UL
+#else
+#define rd(a)        (*(volatile uint32_t *)(a))
+#define wr(a, v)     (*(volatile uint32_t *)(a) = (v))
+#define flash_ptr(a) ((const void *)(a))
+#define PTR32(p)     ((uint32_t)(p))
+void *memcpy(void *d, const void *s, size_t n) { uint8_t *a = d; const uint8_t *b = s; while (n--) *a++ = *b++; return d; }
+void *memset(void *d, int c, size_t n) { uint8_t *a = d; while (n--) *a++ = (uint8_t)c; return d; }
+#endif
+void *memcpy(void *, const void *, size_t);
+void *memset(void *, int, size_t);
+
+/* ---------- Pins ---------- */
+#define P0      0x50000000UL
+#define OUTSET  (P0 + 0x508)
+#define OUTCLR  (P0 + 0x50C)
+#define IN      (P0 + 0x510)
+#define CNF(n)  (P0 + 0x700 + 4UL * (n))
+#define BTN 7
+#define PWR 27
+#define WHITE 9
+#define RING 12
+#define S_BLUE  (1UL << 29)          /* Status-LEDs: AN bei LOW */
+#define S_GREEN (1UL << 30)
+#define S_RED   (1UL << 31)
+#define S_ALL   (S_BLUE | S_GREEN | S_RED)
+
+#define HZ 32U                       /* RTC1-Takt */
+#define LIMIT_S 3600U                /* spaetestens nach 60 min Update-Modus ... */
+#define LIMIT_OK_S (30U * 86400U)    /* ... bzw. 30 Tage nach dem letzten Tastendruck */
+#define HOLD_SETUP (HZ * 3U / 2U)
+#define HOLD_QUIT  (HZ * 5U)
+#define BOND_ADDR 0x27000UL
+#define BOND_MAGIC 0x46463031UL
+
+static volatile uint32_t ticks;
+enum { ROLE_PHONE, ROLE_WATCH, ROLE_SETUP };
+static int role, want_role;
+static void light_off(void);
+
+/* ---------- Protokoll fuer die Fehlersuche, in der Mac-App lesbar ---------- */
+enum { L_START = 1, L_CONN, L_DISC, L_SECURE, L_READY, L_WSUB, L_WUNSUB, L_AN, L_AUS, L_BTN, L_SETUP, L_SETUP_END,
+       L_REFUSED, L_BATCUT, L_AUTOOFF, L_SAVED };
+#define LOG_N 24
+static uint32_t log_buf[LOG_N];                /* Sekunden seit Start << 8 | Ereignis, aeltestes zuerst */
+static int log_new;
+static void note(uint8_t c)
+{
+    for (int i = 1; i < LOG_N; i++) log_buf[i - 1] = log_buf[i];
+    log_buf[LOG_N - 1] = ticks / HZ << 8 | c;
+    log_new = 1;
+}
+static int quit;                     /* 1 = Watchdog nicht mehr fuettern */
+static int bat_cut;                  /* 1 = Akku fast leer, Licht gesperrt */
+
+static int wait_ev(uint32_t a)       /* wartet begrenzt auf ein Hardware-Ereignis */
+{
+    for (uint32_t n = 0; n < 20000; n++) if (rd(a)) return 1;
+    return 0;
+}
+
+/* ---------- Einstellungen ---------- */
+#define MODES 5
+typedef struct {
+    uint8_t level[4];                /* Prozent: Weiss, Rot rechts, Rot links, Ring */
+    uint8_t fx[4];                   /* 0 dauernd, 1 blinken, 2 blinken versetzt, 3 blitzen, 4 doppelblitz, 5 pulsieren */
+    uint8_t yellow;                  /* Ringfarbe: 0 rot, 1 gelb */
+    uint8_t speed;                   /* Dauer eines Durchlaufs in 1/16 s */
+    uint8_t rsv[2];
+} mode_t;
+typedef struct {
+    uint8_t ver, trigger, start_mode, mode_count, auto_off, status, rsv[2];
+    mode_t m[MODES];
+} cfg_t;
+_Static_assert(sizeof(mode_t) == 12 && sizeof(cfg_t) == 68, "Format");
+static const cfg_t cfg_default = { 1, ROLE_PHONE, 0, 1, 0, 1, { 0, 0 }, {
+    { { 20, 0, 0, 20 },  { 0, 0, 0, 0 }, 0, 16, { 0, 0 } },      /* wie Version 2 */
+    { { 40, 0, 0, 40 },  { 0, 0, 0, 5 }, 0, 32, { 0, 0 } },
+    { { 0, 60, 60, 30 }, { 0, 1, 2, 0 }, 0, 12, { 0, 0 } },
+    { { 60, 0, 0, 0 },   { 0, 0, 0, 0 }, 0, 16, { 0, 0 } },
+    { { 0, 0, 0, 60 },   { 0, 0, 0, 1 }, 1, 8, { 0, 0 } } } };
+
+static void mode_fix(mode_t *m)
+{
+    for (int i = 0; i < 4; i++) {
+        if (m->level[i] > 100) m->level[i] = 100;
+        if (m->fx[i] > 5) m->fx[i] = 0;
+    }
+    if (m->yellow > 1) m->yellow = 0;
+    if (m->speed < 5) m->speed = 5;            /* hoechstens gut 3 Wechsel pro Sekunde */
+    if (m->speed > 160) m->speed = 160;
+    m->rsv[0] = m->rsv[1] = 0;
+}
+static void cfg_fix(cfg_t *c)
+{
+    c->ver = 1;
+    if (c->trigger > ROLE_WATCH) c->trigger = ROLE_PHONE;
+    if (c->mode_count < 1 || c->mode_count > MODES) c->mode_count = 1;
+    if (c->start_mode >= c->mode_count) c->start_mode = 0;
+    if (c->status > 1) c->status = 1;
+    c->rsv[0] = c->rsv[1] = 0;
+    for (int i = 0; i < MODES; i++) mode_fix(&c->m[i]);
+}
+
+/* ---------- Speicher: Kopplungen + Einstellungen, eine Flash-Seite ---------- */
+typedef struct { uint32_t magic; ble_gap_enc_key_t key; uint32_t sum; } bond_t;     /* Platz 0 wie in Version 2 */
+typedef struct { bond_t bond[2]; uint32_t cfg_magic; cfg_t cfg; uint32_t cfg_sum; } store_t;
+#define CFG_MAGIC 0x46464331UL
+#define STORE_WORDS ((sizeof(store_t) + 3) / 4)
+static union { store_t s; uint32_t w[STORE_WORDS]; } store, img;                    /* img: Kopie waehrend des Schreibens */
+static enum { FL_IDLE, FL_ERASE_REQ, FL_ERASING, FL_WRITE_REQ, FL_WRITING } fl;
+static int dirty;
+#define cfg (store.s.cfg)
+
+static uint32_t fnv(const void *d, size_t n)
+{
+    const uint8_t *p = d;
+    uint32_t s = 0x811C9DC5UL;
+    while (n--) s = (s ^ *p++) * 16777619UL;
+    return s;
+}
+static int bond_ok(int i)
+{
+    const bond_t *b = &store.s.bond[i];
+    return b->magic == BOND_MAGIC && b->sum == fnv(&b->key, sizeof b->key);
+}
+static void store_load(void)
+{
+    memcpy(&store, flash_ptr(BOND_ADDR), sizeof store);
+    if (store.s.cfg_magic != CFG_MAGIC || store.s.cfg_sum != fnv(&cfg, sizeof cfg)) cfg = cfg_default;
+    cfg_fix(&cfg);
+}
+static void flash_step(void)
+{
+    if (fl == FL_IDLE && dirty) {
+        dirty = 0;
+        store.s.cfg_magic = CFG_MAGIC;
+        store.s.cfg_sum = fnv(&cfg, sizeof cfg);
+        img = store;
+        fl = FL_ERASE_REQ;
+    }
+    if (fl == FL_ERASE_REQ && sd_flash_page_erase(BOND_ADDR / 0x1000) == NRF_SUCCESS) fl = FL_ERASING;
+    else if (fl == FL_WRITE_REQ &&
+             sd_flash_write((uint32_t *)(uintptr_t)BOND_ADDR, img.w, STORE_WORDS) == NRF_SUCCESS) fl = FL_WRITING;
+}
+
+/* ---------- Licht (PWM0 mit 4 Kanaelen; roter und gelber Ring teilen sich einen) ---------- */
+#define PWM 0x4001C000UL
+#define RED_R 10
+#define RED_L 8
+#define YELLOW 13
+#define LIGHTS (1UL << WHITE | 1UL << RED_R | 1UL << RED_L | 1UL << RING | 1UL << YELLOW)
+static volatile uint16_t seq[4];
+static int pwm_on, pwm_yellow;
+static int light, cur_mode, preview, by_watch;
+static mode_t pv;
+static uint32_t t_fx, t_on;
+
+/* Grenze wie im Original: laufen die hellen roten LEDs mit, darf jede LED im Mittel hoechstens 40 % haben.
+ * Gelb kennt das Original nur blinkend, deshalb im Mittel hoechstens 50 %. */
+static unsigned level_max(const mode_t *m, int k)
+{
+    static const uint8_t share[6] = { 1, 2, 2, 8, 4, 2 };        /* Kehrwert des Leuchtanteils */
+    unsigned lim = m->level[1] || m->level[2] ? 40 : 100;
+    if (k == 3 && m->yellow && lim > 50) lim = 50;
+    lim *= share[m->fx[k]];
+    return m->level[k] < lim ? m->level[k] : lim;
+}
+static unsigned level_now(const mode_t *m, int k, uint32_t t)
+{
+    unsigned n = m->speed * 2U, p = t % n, v = level_max(m, k), x;
+    switch (m->fx[k]) {
+    case 1: return p < n / 2 ? v : 0;
+    case 2: return p < n / 2 ? 0 : v;
+    case 3: return p < n / 8 ? v : 0;
+    case 4: return p < n / 8 || (p >= n / 4 && p < n / 4 + n / 8) ? v : 0;
+    case 5: x = (p < n / 2 ? p : n - p) * 200U / n; return v * x * x / 10000U;
+    default: return v;
+    }
+}
+static void pwm_stop(void)
+{
+    if (!pwm_on) return;
+    pwm_on = 0;
+    wr(PWM + 0x104, 0);
+    wr(PWM + 0x004, 1);
+    (void)wait_ev(PWM + 0x104);      /* laufende Periode (1 ms) zu Ende bringen */
+    wr(PWM + 0x500, 0);
+    for (int i = 0; i < 4; i++) wr(PWM + 0x560 + 4UL * i, 0xFFFFFFFFUL);
+    wr(OUTCLR, LIGHTS);
+}
+static void render(void)
+{
+    const mode_t *m = preview ? &pv : light ? &cfg.m[cur_mode] : NULL;
+    if (!m || quit || bat_cut) { pwm_stop(); return; }
+    if (pwm_on && pwm_yellow != m->yellow) pwm_stop();
+    int neu = !pwm_on;
+    for (int k = 0; k < 4; k++) {
+        uint16_t v = (uint16_t)((100U - level_now(m, k, ticks - t_fx)) * 10U);      /* wie Stock: AUS-Anteil von 1000 */
+        if (seq[k] != v) { seq[k] = v; neu = 1; }
+    }
+    if (!pwm_on) {
+        pwm_on = 1;
+        pwm_yellow = m->yellow;
+        wr(PWM + 0x560, WHITE);
+        wr(PWM + 0x564, RED_R);
+        wr(PWM + 0x568, RED_L);
+        wr(PWM + 0x56C, m->yellow ? YELLOW : RING);
+        wr(PWM + 0x500, 1);
+        wr(PWM + 0x504, 0);
+        wr(PWM + 0x50C, 4);          /* 1 MHz */
+        wr(PWM + 0x508, 1000);
+        wr(PWM + 0x510, 2);          /* ein Wert je Kanal */
+        wr(PWM + 0x514, 0);
+        wr(PWM + 0x520, PTR32(seq));
+        wr(PWM + 0x524, 4);
+        wr(PWM + 0x528, 0);
+        wr(PWM + 0x52C, 0);
+    }
+    if (neu) wr(PWM + 0x008, 1);
+}
+static void light_on(int mode)
+{
+    if (quit || bat_cut) return;
+    cur_mode = mode < cfg.mode_count ? mode : 0;
+    light = 1;
+    t_on = t_fx = ticks;
+    render();
+}
+static void light_off(void) { light = 0; by_watch = 0; render(); }
+static void light_tick(void)
+{
+    if (light && cfg.auto_off && ticks - t_on >= cfg.auto_off * 60U * HZ) { note(L_AUTOOFF); light_off(); }
+    render();
+}
+
+/* ---------- Akku ----------
+ * Messung wie im Original: AIN4, Verstaerkung 1/2, 0,6 V intern, 10 Bit.
+ * Stock-Tabelle ohne Ladegeraet: 874 = 100 %, 853 = 98 %, 725 = 1 %. */
+#define ADC 0x40007000UL
+#define CHG 4                        /* LOW = wird geladen */
+static volatile int16_t adc_buf;
+static int bat_low, bat_raw, bat_chg;
+
+static int adc_read(void)            /* 0 = keine brauchbare Messung */
+{
+    adc_buf = 0;
+    wr(ADC + 0x5F0, 1);
+    wr(ADC + 0x5F4, 0);
+    wr(ADC + 0x550, 5);
+    wr(ADC + 0x554, 0);
+    wr(ADC + 0x558, 4UL << 8 | 2UL << 16);
+    wr(ADC + 0x62C, PTR32(&adc_buf));
+    wr(ADC + 0x630, 1);
+    wr(ADC + 0x100, 0);
+    wr(ADC + 0x104, 0);
+    wr(ADC + 0x114, 0);
+    wr(ADC + 0x500, 1);
+    wr(ADC + 0x000, 1);
+    int ok = wait_ev(ADC + 0x100);
+    if (ok) { wr(ADC + 0x004, 1); ok = wait_ev(ADC + 0x104); }
+    wr(ADC + 0x008, 1);
+    (void)wait_ev(ADC + 0x114);
+    wr(ADC + 0x500, 0);
+    int v = adc_buf;
+    return ok && v >= 500 && v <= 1023 ? v : 0;
+}
+
+static void bat_tick(void)
+{
+    static uint32_t next = 2 * HZ;
+    static int low_n;
+    if ((int32_t)(ticks - next) < 0) return;
+    next = ticks + 10 * HZ;
+    int v = adc_read();
+    bat_raw = v;
+    bat_chg = !(rd(IN) & (1UL << CHG));
+    if (!v) return;                  /* lieber keine Aussage als ein falsches Abschalten */
+    if (bat_chg) { low_n = 0; bat_low = 0; bat_cut = 0; return; }
+    bat_low = v <= (bat_low ? 765 : 750);
+    if (v > 730) low_n = 0;
+    else if (low_n < 3 && ++low_n == 3) { note(L_BATCUT); light_off(); bat_cut = 1; preview = 0; }   /* 3 x in Folge */
+    if (v >= 760) bat_cut = 0;
+}
+static uint8_t bat_percent(void)     /* Stuetzstellen aus dem Original; 255 = unbekannt */
+{
+    int v = bat_raw, p;
+    if (!v) return 255;
+    if (bat_chg) p = 1 + (v - 746) * 99 / (896 - 746);
+    else if (v >= 853) p = 98 + (v - 853) * 2 / (874 - 853);
+    else p = 1 + (v - 725) * 97 / (853 - 725);
+    return (uint8_t)(p < 1 ? 1 : p > 100 ? 100 : p);
+}
+
+/* ---------- Bluetooth ---------- */
+static const uint8_t uuid_base[4][16] = {
+    { 0xd0,0x00,0x2d,0x12,0x1e,0x4b,0x0f,0xa4,0x99,0x4e,0xce,0xb5,0x31,0xf4,0x05,0x79 },  /* ANCS */
+    { 0xbd,0x1d,0xa2,0x99,0xe6,0x25,0x58,0x8c,0xd9,0x42,0x01,0x63,0x0d,0x12,0xbf,0x9f },  /* NS */
+    { 0xd9,0xd9,0xaa,0xfd,0xbd,0x9b,0x21,0x98,0xa8,0x49,0xe1,0x45,0xf3,0xd8,0xd1,0x69 },  /* CP */
+    { 0xfb,0x7b,0x7c,0xce,0x6a,0xb3,0x44,0xbe,0xb5,0x4b,0xd6,0x24,0xe9,0xc6,0xea,0x22 },  /* DS */
+};
+static ble_uuid_t uuid[4];
+/* Dienst fuer die Mac-App: 854F0001-0084-467D-8F10-CCD6211ED290, Merkmale 0002 Befehl, 0003 Status, 0004 Einstellungen, 0005 Protokoll */
+static const uint8_t mac_base[16] = { 0x90,0xd2,0x1e,0x21,0xd6,0xcc,0x10,0x8f,0x7d,0x46,0x84,0x00,0x01,0x00,0x4f,0x85 };
+static ble_gatts_char_handles_t h_cmd, h_status, h_cfg, h_log, h_csc;
+static ble_gap_addr_t addr0;
+static uint32_t t_setup, t_drop;
+static cfg_t stage;                            /* Einstellungen, die gerade vom Mac kommen */
+static uint8_t last_cmd, last_ok;
+static int push;                               /* Status sofort melden */
+static int st_sub, w_sub, w_lost;
+static uint32_t t_lost;
+static int base_role(void) { return cfg.trigger == ROLE_WATCH ? ROLE_WATCH : ROLE_PHONE; }
+static uint16_t conn = BLE_CONN_HANDLE_INVALID;
+static int adv_on, secured, want_auth;
+static uint32_t t_conn, t_try;
+
+static enum { A_IDLE, A_SRV, A_CHAR, A_DESC, A_SUB_DS, A_SUB_NS, A_READY } anc;
+static uint16_t h_end, h_val[4], h_cccd[4];
+static ble_gattc_handle_range_t range;
+static uint8_t cccd_on[2] = { 1, 0 };
+
+/* Neue Mitteilungen haben Vorrang vor solchen, die beim Verbinden schon da waren. */
+typedef struct { uint32_t *u; unsigned size, h, t; } ring_t;
+static uint32_t buf_new[16], buf_old[128];
+static ring_t q_new = { buf_new, 16, 0, 0 }, q_old = { buf_old, 128, 0, 0 };
+static int cur_on, cur_old, cur_try;           /* Mitteilung, die gerade abgefragt wird */
+static uint32_t cur_uid;
+static int req_busy;
+static uint32_t t_req, t_ready;
+static uint8_t req[12], resp[128];
+static unsigned resp_n;
+static uint8_t last_date[15];                  /* Zeitstempel des letzten Befehls */
+static int seeded;                             /* 0 = nach dem Start alte Befehle nur merken */
+static int cp_done;
+static uint32_t t_btn;
+static int btn_ok;                             /* Taste wurde schon einmal erfolgreich gedrueckt */
+
+static void ring_put(ring_t *r, uint32_t u)
+{
+    if (r->h - r->t == r->size) r->t++;        /* voll: aeltesten verwerfen */
+    r->u[r->h++ % r->size] = u;
+}
+
+static int write_req(uint16_t h, uint8_t *p, uint16_t n)
+{
+    ble_gattc_write_params_t w;
+    memset(&w, 0, sizeof w);
+    w.write_op = BLE_GATT_OP_WRITE_REQ;
+    w.handle = h; w.len = n; w.p_value = p;
+    return sd_ble_gattc_write(conn, &w) == NRF_SUCCESS;
+}
+
+static void anc_reset(void)
+{
+    anc = A_IDLE; t_try = ticks;
+    req_busy = 0; resp_n = 0; cur_on = 0;
+    q_new.h = q_new.t = q_old.h = q_old.t = 0;
+}
+
+static void sec_params(ble_gap_sec_params_t *s)
+{
+    memset(s, 0, sizeof *s);
+    s->bond = 1;
+    s->io_caps = BLE_GAP_IO_CAPS_NONE;
+    s->min_key_size = 7;
+    s->max_key_size = 16;
+    s->kdist_own.enc = 1;
+    s->kdist_peer.id = 1;
+}
+
+static void adv_start(void)
+{
+    ble_gap_adv_params_t p;
+    memset(&p, 0, sizeof p);
+    p.type = BLE_GAP_ADV_TYPE_ADV_IND;
+    p.fp = BLE_GAP_ADV_FP_ANY;
+    p.interval = 338;                          /* 211,25 ms */
+    adv_on = sd_ble_gap_adv_start(&p) == NRF_SUCCESS;
+}
+
+static int letter(uint8_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80; }
+static int same(const uint8_t *d, unsigned n, const char *s, unsigned k)
+{
+    if (n < k) return 0;
+    for (unsigned i = 0; i < k; i++) if ((d[i] >= 'A' && d[i] <= 'Z' ? d[i] + 32 : d[i]) != (uint8_t)s[i]) return 0;
+    return 1;
+}
+
+/* Sucht "Firefly" + ganzes Wort "an"/"aus": 0 = nichts, 1 = an, 2 = aus (aus gewinnt) */
+static int command(const uint8_t *d, unsigned n)
+{
+    int cmd = 0;
+    for (unsigned i = 0; i < n; i++) {
+        if (!same(d + i, n - i, "firefly", 7)) continue;
+        unsigned a = i + 7;
+        while (a < n && !letter(d[a])) a++;
+        if (a == i + 7) continue;              /* "Fireflyan" */
+        unsigned e = a;
+        while (e < n && letter(d[e])) e++;
+        if (e - a == 3 && same(d + a, 3, "aus", 3)) return 2;
+        if (e - a == 2 && same(d + a, 2, "an", 2)) cmd = 1;
+    }
+    return cmd;
+}
+
+/* Neue Mitteilungen gelten immer. Schon vorhandene nur, wenn sie juenger sind als der letzte
+ * Befehl: so wird ein Trainingsstart nachgeholt, bei dem die Lampe nicht verbunden war. */
+static void apply(int cmd, const uint8_t *date)
+{
+    int newer = 0;
+    if (!cmd) return;
+    if (date) for (int i = 0; i < 15; i++) if (date[i] != last_date[i]) { newer = date[i] > last_date[i]; break; }
+    if (cur_old && !newer) return;
+    if (newer) memcpy(last_date, date, 15);
+    if (cur_old && !seeded) return;
+    note(cmd == 1 ? L_AN : L_AUS);
+    if (cmd == 2) light_off();
+    else if (!light) light_on(cfg.start_mode);
+}
+
+static void on_data(const uint8_t *d, unsigned n)
+{
+    if (!req_busy) return;
+    if (!resp_n) {                             /* Anfang muss zur Anfrage passen, sonst alter Rest */
+        if (n < 5) return;
+        for (int i = 0; i < 5; i++) if (d[i] != req[i]) return;
+    }
+    if (n > sizeof resp - resp_n) { req_busy = 0; cur_on = 0; return; }
+    memcpy(resp + resp_n, d, n);
+    resp_n += n;
+    uint8_t text[72];
+    unsigned o = 5, tn = 0;
+    const uint8_t *date = NULL;
+    for (int a = 0; a < 3; a++) {              /* Titel, Text, Datum */
+        if (resp_n < o + 3) return;
+        unsigned len = resp[o + 1] | (unsigned)resp[o + 2] << 8;
+        if (len > 32) { req_busy = 0; cur_on = 0; return; }
+        if (resp_n < o + 3 + len) return;      /* Rest kommt noch */
+        if (resp[o] == 5) { if (len == 15) date = resp + o + 3; }
+        else { memcpy(text + tn, resp + o + 3, len); tn += len; text[tn++] = ' '; }
+        o += 3 + len;
+    }
+    apply(command(text, tn), date);
+    req_busy = 0;
+    cur_on = 0;
+}
+
+static void on_hvx(const ble_gattc_evt_hvx_t *h)
+{
+    if (h->handle == h_val[1] && h->len == 8) {
+        const uint8_t *d = h->data;
+        uint32_t u = d[4] | d[5] << 8 | d[6] << 16 | (uint32_t)d[7] << 24;
+        if (d[0] == 0 && !(d[1] & 4)) ring_put(&q_new, u);
+        else if (d[0] <= 1) ring_put(&q_old, u);          /* war schon da oder geaendert */
+    } else if (h->handle == h_val[3]) {
+        on_data(h->data, h->len);
+    }
+}
+
+static void anc_next(void)                      /* naechsten Schritt anstossen */
+{
+    int ok = 0;
+    switch (anc) {
+    case A_SRV:    ok = sd_ble_gattc_primary_services_discover(conn, 1, &uuid[0]) == NRF_SUCCESS; break;
+    case A_CHAR:   ok = sd_ble_gattc_characteristics_discover(conn, &range) == NRF_SUCCESS; break;
+    case A_DESC:   ok = sd_ble_gattc_descriptors_discover(conn, &range) == NRF_SUCCESS; break;
+    case A_SUB_DS: ok = write_req(h_cccd[3], cccd_on, 2); break;
+    case A_SUB_NS: ok = write_req(h_cccd[1], cccd_on, 2); break;
+    default: return;
+    }
+    if (!ok) anc_reset();
+}
+
+static void on_gattc(const ble_evt_t *e)
+{
+    const ble_gattc_evt_t *g = &e->evt.gattc_evt;
+    int ok = g->gatt_status == BLE_GATT_STATUS_SUCCESS;
+    switch (e->header.evt_id) {
+    case BLE_GATTC_EVT_PRIM_SRVC_DISC_RSP:
+        if (anc != A_SRV) break;
+        if (!ok || !g->params.prim_srvc_disc_rsp.count) { anc_reset(); break; }
+        range = g->params.prim_srvc_disc_rsp.services[0].handle_range;
+        h_end = range.end_handle;
+        memset(h_val, 0, sizeof h_val);
+        memset(h_cccd, 0, sizeof h_cccd);
+        anc = A_CHAR;
+        anc_next();
+        break;
+    case BLE_GATTC_EVT_CHAR_DISC_RSP: {
+        if (anc != A_CHAR) break;
+        const ble_gattc_evt_char_disc_rsp_t *r = &g->params.char_disc_rsp;
+        uint16_t last = 0;
+        if (ok) for (int i = 0; i < r->count; i++) {
+            const ble_gattc_char_t *c = &r->chars[i];
+            for (int k = 1; k < 4; k++)
+                if (c->uuid.type == uuid[k].type && c->uuid.uuid == uuid[k].uuid) h_val[k] = c->handle_value;
+            last = c->handle_value;
+        }
+        if (last && last < h_end) { range.start_handle = last + 1; anc_next(); break; }
+        if (!h_val[1] || !h_val[2] || !h_val[3]) { anc_reset(); break; }
+        range.start_handle = h_val[1] < h_val[3] ? h_val[1] : h_val[3];
+        range.end_handle = h_end;
+        anc = A_DESC;
+        anc_next();
+        break; }
+    case BLE_GATTC_EVT_DESC_DISC_RSP: {
+        if (anc != A_DESC) break;
+        const ble_gattc_evt_desc_disc_rsp_t *r = &g->params.desc_disc_rsp;
+        uint16_t last = 0;
+        if (ok) for (int i = 0; i < r->count; i++) {
+            const ble_gattc_desc_t *d = &r->descs[i];
+            last = d->handle;
+            if (d->uuid.type != BLE_UUID_TYPE_BLE || d->uuid.uuid != BLE_UUID_DESCRIPTOR_CLIENT_CHAR_CONFIG) continue;
+            int best = 0;                       /* gehoert zum naechsten Wert darunter */
+            for (int k = 1; k < 4; k++)
+                if (h_val[k] < d->handle && (!best || h_val[k] > h_val[best])) best = k;
+            if (best) h_cccd[best] = d->handle;
+        }
+        if (last && last < h_end) { range.start_handle = last + 1; anc_next(); break; }
+        if (!h_cccd[1] || !h_cccd[3]) { anc_reset(); break; }
+        anc = A_SUB_DS;
+        anc_next();
+        break; }
+    case BLE_GATTC_EVT_WRITE_RSP:
+        if (anc == A_SUB_DS || anc == A_SUB_NS) {
+            if (!ok) { anc_reset(); break; }    /* z. B. noch keine Erlaubnis: spaeter nochmal */
+            anc = anc == A_SUB_DS ? A_SUB_NS : A_READY;
+            if (anc == A_READY) { t_ready = ticks; note(L_READY); }
+            anc_next();
+        } else if (!ok) {
+            req_busy = 0;                       /* Mitteilung gibt es nicht mehr */
+            cur_on = 0;
+        }
+        break;
+    case BLE_GATTC_EVT_HVX:
+        if (g->params.hvx.type == BLE_GATT_HVX_INDICATION) (void)sd_ble_gattc_hv_confirm(conn, g->params.hvx.handle);
+        on_hvx(&g->params.hvx);
+        break;
+    case BLE_GATTC_EVT_TIMEOUT:
+        (void)sd_ble_gap_disconnect(conn, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
+        break;
+    default: break;
+    }
+}
+
+/* ---------- Rollen: eigene Adresse und Werbung je Rolle, sonst wuerde sich das iPhone vordraengeln ---------- */
+static int role_apply(int r)
+{
+    static const uint8_t name[9] = { 8, 0x09, 'F', 'i', 'r', 'e', 'f', 'l', 'y' };
+    static const uint8_t setup[15] = { 14, 0x09, 'F', 'i', 'r', 'e', 'f', 'l', 'y', ' ', 'S', 'e', 't', 'u', 'p' };
+    static const uint8_t csc[11] = { 2, 0x01, 0x06, 3, 0x03, 0x16, 0x18, 3, 0x19, 0x83, 0x04 };    /* Trittfrequenz-Sensor */
+    ble_gap_addr_t a = addr0;
+    a.addr[0] ^= (uint8_t)(r << 4);
+    if (sd_ble_gap_address_set(BLE_GAP_ADDR_CYCLE_MODE_NONE, &a) != NRF_SUCCESS) return 0;
+    if (r == ROLE_WATCH) return sd_ble_gap_adv_data_set(csc, sizeof csc, name, sizeof name) == NRF_SUCCESS;
+    uint8_t ad[21] = { 2, 0x01, 0x06, 17, r == ROLE_SETUP ? 0x07 : 0x15 };       /* bietet Mac-Dienst / sucht ANCS */
+    memcpy(ad + 5, r == ROLE_SETUP ? mac_base : uuid_base[0], 16);
+    return sd_ble_gap_adv_data_set(ad, sizeof ad, r == ROLE_SETUP ? setup : name, r == ROLE_SETUP ? sizeof setup : sizeof name) == NRF_SUCCESS;
+}
+static void setup_enter(void) { note(L_SETUP); want_role = ROLE_SETUP; t_setup = ticks; stage = cfg; last_cmd = last_ok = 0; }
+static void setup_exit(void) { note(L_SETUP_END); want_role = base_role(); preview = 0; render(); }
+
+/* ---------- Uhr als Ausloeser (Versuch) ---------- */
+static void watch_sub(int on)
+{
+    if (on == w_sub) return;
+    w_sub = on;
+    note(on ? L_WSUB : L_WUNSUB);
+    if (!on) { w_lost = 1; t_lost = ticks; return; }
+    if (!w_lost && !light) { light_on(cfg.start_mode); by_watch = light; }
+    w_lost = 0;
+}
+static void watch_tick(void)
+{
+    static uint32_t next;
+    if (w_lost && ticks - t_lost >= 30 * HZ) { w_lost = 0; if (light && by_watch) light_off(); }
+    if (!w_sub || (int32_t)(ticks - next) < 0) return;
+    next = ticks + HZ;
+    uint8_t d[5] = { 2, 0, 0, 0, 0 };          /* Kurbel steht still */
+    uint16_t n = sizeof d;
+    ble_gatts_hvx_params_t h = { h_csc.value_handle, BLE_GATT_HVX_NOTIFICATION, 0, &n, d };
+    (void)sd_ble_gatts_hvx(conn, &h);
+}
+
+/* ---------- Schnittstelle zur Mac-App ---------- */
+static uint16_t crc16(const uint8_t *d, unsigned n)
+{
+    uint16_t c = 0xFFFF;
+    while (n--) { c ^= (uint16_t)(*d++ << 8); for (int i = 0; i < 8; i++) c = (uint16_t)(c & 0x8000 ? c << 1 ^ 0x1021 : c << 1); }
+    return c;
+}
+static void value_set(uint16_t h, const void *d, uint16_t n)
+{
+    ble_gatts_value_t v = { n, 0, (uint8_t *)(uintptr_t)d };
+    (void)sd_ble_gatts_value_set(BLE_CONN_HANDLE_INVALID, h, &v);
+}
+static int mac_cmd(const uint8_t *d, unsigned n)               /* 1 = ausgefuehrt */
+{
+    switch (d[0]) {
+    case 0x02:                                                 /* Licht an/aus, Modus */
+        if (n != 3) return 0;
+        preview = 0;
+        if (d[1]) light_on(d[2]); else light_off();
+        return light == !!d[1];
+    case 0x03:                                                 /* Vorschau, wird nicht gespeichert */
+        if (n != 1 + sizeof(mode_t) || bat_cut) return 0;
+        memcpy(&pv, d + 1, sizeof pv);
+        mode_fix(&pv);
+        if (!preview) t_fx = ticks;
+        preview = 1;
+        render();
+        return 1;
+    case 0x04: preview = 0; render(); return 1;
+    case 0x10:                                                 /* Einstellungen in Stuecken */
+        if (n < 3 || d[1] + (n - 2) > sizeof stage) return 0;
+        memcpy((uint8_t *)&stage + d[1], d + 2, n - 2);
+        return 1;
+    case 0x11:                                                 /* pruefen, uebernehmen, speichern */
+        if (n != 3 || crc16((const uint8_t *)&stage, sizeof stage) != (d[1] | d[2] << 8) || stage.ver != 1) return 0;
+        cfg = stage;
+        break;
+    case 0x12: if (n != 1) return 0; cfg = cfg_default; break; /* Grundeinstellung */
+    case 0x20:                                                 /* Update-Modus */
+        if (n != 4 || d[1] != 'D' || d[2] != 'F' || d[3] != 'U') return 0;
+        quit = 1;
+        return 1;
+    case 0x21:                                                 /* Kopplungen vergessen */
+        if (n != 1) return 0;
+        memset(store.s.bond, 0xFF, sizeof store.s.bond);
+        dirty = 1;
+        return 1;
+    case 0x30: setup_exit(); return 1;
+    default: return 0;
+    }
+    cfg_fix(&cfg);
+    stage = cfg;
+    value_set(h_cfg.value_handle, &cfg, sizeof cfg);
+    if (cur_mode >= cfg.mode_count) cur_mode = 0;
+    t_on = ticks;
+    dirty = 1;
+    note(L_SAVED);
+    render();
+    return 1;
+}
+static void on_write(const ble_gatts_evt_write_t *w)
+{
+    int sub = w->len >= 1 && (w->data[0] & 1);
+    if (w->handle == h_csc.cccd_handle) { if (role == ROLE_WATCH) watch_sub(sub); return; }
+    if (role != ROLE_SETUP) return;
+    if (w->handle == h_status.cccd_handle) { st_sub = sub; push = 1; }
+    else if (w->handle == h_cmd.value_handle && w->len >= 1 && w->len <= 20) {
+        last_cmd = w->data[0];
+        last_ok = (uint8_t)mac_cmd(w->data, w->len);
+        push = 1;
+    }
+}
+static void mac_tick(void)
+{
+    static uint32_t next;
+    if (role != ROLE_SETUP || want_role != ROLE_SETUP) return;
+    if (conn != BLE_CONN_HANDLE_INVALID) t_setup = ticks;
+    else if (ticks - t_setup >= 120 * HZ) { setup_exit(); return; }
+    if (log_new) { log_new = 0; value_set(h_log.value_handle, log_buf, sizeof log_buf); }
+    if (!push && (int32_t)(ticks - next) < 0) return;
+    uint32_t up = ticks / HZ;
+    uint8_t d[16] = { 1, 3, bat_percent(),
+        (uint8_t)(light | bat_chg << 1 | bat_low << 2 | (fl == FL_IDLE && !dirty) << 3 | preview << 4 | bat_cut << 5),
+        (uint8_t)cur_mode, (uint8_t)(bond_ok(0) | bond_ok(1) << 1), (uint8_t)bat_raw, (uint8_t)(bat_raw >> 8),
+        (uint8_t)up, (uint8_t)(up >> 8), (uint8_t)(up >> 16), (uint8_t)(up >> 24), last_cmd, last_ok, 0, 0 };
+    uint16_t n = sizeof d;
+    if (st_sub) {
+        ble_gatts_hvx_params_t h = { h_status.value_handle, BLE_GATT_HVX_NOTIFICATION, 0, &n, d };
+        if (sd_ble_gatts_hvx(conn, &h) != NRF_SUCCESS) return;           /* gleich nochmal */
+    } else value_set(h_status.value_handle, d, sizeof d);
+    push = 0;
+    next = ticks + HZ;
+}
+
+static ble_gap_enc_key_t new_key;
+static ble_gap_id_key_t peer_id;
+
+static void on_ble(const ble_evt_t *e)
+{
+    const ble_gap_evt_t *g = &e->evt.gap_evt;
+    switch (e->header.evt_id) {
+    case BLE_GAP_EVT_CONNECTED:
+        conn = g->conn_handle;
+        adv_on = 0; secured = 0; want_auth = role == ROLE_PHONE; cp_done = 0; t_conn = ticks; note(L_CONN); st_sub = 0;
+        anc_reset();
+        (void)sd_ble_gatts_sys_attr_set(conn, NULL, 0, 0);
+        break;
+    case BLE_GAP_EVT_DISCONNECTED:
+        conn = BLE_CONN_HANDLE_INVALID;
+        secured = 0; want_auth = 0; st_sub = 0;
+        note(L_DISC);
+        watch_sub(0);
+        if (preview) { preview = 0; render(); }
+        anc_reset();
+        if (role == want_role) adv_start();
+        break;
+    case BLE_GAP_EVT_TIMEOUT:
+        if (g->params.timeout.src == BLE_GAP_TIMEOUT_SRC_ADVERTISING) adv_on = 0;
+        break;
+    case BLE_GAP_EVT_SEC_PARAMS_REQUEST: {
+        ble_gap_sec_params_t s;
+        ble_gap_sec_keyset_t k;
+        want_auth = 0;
+        if (role == ROLE_SETUP || (bond_ok(role) && !(btn_ok && ticks - t_btn < 60 * HZ))) {     /* Fremde duerfen nicht koppeln */
+            note(L_REFUSED);
+            (void)sd_ble_gap_sec_params_reply(conn, BLE_GAP_SEC_STATUS_PAIRING_NOT_SUPP, NULL, NULL);
+            break;
+        }
+        sec_params(&s);
+        memset(&k, 0, sizeof k);
+        k.keys_own.p_enc_key = &new_key;
+        k.keys_peer.p_id_key = &peer_id;
+        (void)sd_ble_gap_sec_params_reply(conn, BLE_GAP_SEC_STATUS_SUCCESS, &s, &k);
+        break; }
+    case BLE_GAP_EVT_SEC_INFO_REQUEST: {
+        const ble_gap_master_id_t *m = &g->params.sec_info_request.master_id;
+        const ble_gap_enc_key_t *k = &store.s.bond[role & 1].key;
+        int hit = role != ROLE_SETUP && bond_ok(role) && m->ediv == k->master_id.ediv;
+        for (int i = 0; i < BLE_GAP_SEC_RAND_LEN; i++) hit &= m->rand[i] == k->master_id.rand[i];
+        want_auth = 0;
+        (void)sd_ble_gap_sec_info_reply(conn, hit ? &k->enc_info : NULL, NULL, NULL);
+        break; }
+    case BLE_GAP_EVT_AUTH_STATUS:
+        if (g->params.auth_status.auth_status == BLE_GAP_SEC_STATUS_SUCCESS && g->params.auth_status.bonded &&
+            role != ROLE_SETUP) {
+            bond_t *b = &store.s.bond[role];
+            b->key = new_key;
+            b->magic = BOND_MAGIC;
+            b->sum = fnv(&b->key, sizeof b->key);
+            dirty = 1;
+        }
+        break;
+    case BLE_GAP_EVT_CONN_SEC_UPDATE:
+        if (g->params.conn_sec_update.conn_sec.sec_mode.lv >= 2) {
+            if (!secured) note(L_SECURE);
+            secured = 1;
+            want_auth = 0;
+            t_try = ticks - 5 * HZ;             /* sofort suchen */
+        }
+        break;
+    case BLE_GATTS_EVT_WRITE:
+        on_write(&e->evt.gatts_evt.params.write);
+        break;
+    case BLE_GATTS_EVT_TIMEOUT:
+        (void)sd_ble_gap_disconnect(conn, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
+        break;
+    case BLE_GATTS_EVT_SYS_ATTR_MISSING:
+        (void)sd_ble_gatts_sys_attr_set(conn, NULL, 0, 0);
+        break;
+    case BLE_EVT_USER_MEM_REQUEST:
+        (void)sd_ble_user_mem_reply(conn, NULL);
+        break;
+    default:
+        on_gattc(e);
+        break;
+    }
+}
+
+static void ble_tick(void)
+{
+    if (role != want_role) {                            /* erst trennen, dann Werbung aus, dann neue Adresse */
+        if (conn != BLE_CONN_HANDLE_INVALID) {
+            if ((int32_t)(ticks - t_drop) < 0) return;
+            t_drop = ticks + 2 * HZ;
+            (void)sd_ble_gap_disconnect(conn, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
+            return;
+        }
+        t_drop = ticks;
+        if (adv_on) { adv_on = 0; if (sd_ble_gap_adv_stop() != NRF_SUCCESS) return; }
+        if (role_apply(want_role)) { role = want_role; push = 1; if (role == ROLE_SETUP) value_set(h_cfg.value_handle, &cfg, sizeof cfg); }
+        return;
+    }
+    if (conn == BLE_CONN_HANDLE_INVALID) {
+        if (!adv_on) adv_start();
+        return;
+    }
+    if (role != ROLE_PHONE) return;
+    if (want_auth && ticks - t_conn >= HZ) {
+        ble_gap_sec_params_t s;
+        sec_params(&s);
+        want_auth = 0;
+        (void)sd_ble_gap_authenticate(conn, &s);
+    }
+    if (secured && anc == A_IDLE && ticks - t_try >= 5 * HZ) {
+        anc = A_SRV;
+        t_try = ticks;
+        anc_next();
+    }
+    if (!secured && ticks - t_conn >= 60 * HZ) {        /* belegt nur den Platz des iPhones */
+        t_conn = ticks;
+        (void)sd_ble_gap_disconnect(conn, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
+    }
+    if (anc != A_READY) return;
+    if (req_busy && ticks - t_req >= 6 * HZ) { req_busy = 0; if (++cur_try >= 3) cur_on = 0; }
+    if (!req_busy && !cur_on) {
+        ring_t *r = q_new.h != q_new.t ? &q_new : q_old.h != q_old.t ? &q_old : NULL;
+        if (r) { cur_uid = r->u[r->t++ % r->size]; cur_old = r == &q_old; cur_try = 0; cur_on = 1; }
+    }
+    if (!req_busy && cur_on) {
+        uint32_t u = cur_uid;
+        uint8_t c[12] = { 0, (uint8_t)u, (uint8_t)(u >> 8), (uint8_t)(u >> 16), (uint8_t)(u >> 24), 1, 32, 0, 3, 32, 0, 5 };
+        memcpy(req, c, sizeof req);
+        if (write_req(h_val[2], req, sizeof req)) { req_busy = 1; resp_n = 0; t_req = ticks; }
+    }
+    if (cur_on || ticks - t_ready < 10 * HZ) return;
+    seeded = 1;                                         /* alles Alte ist gesichtet */
+    if (!cp_done) {                                     /* ab jetzt Strom sparen: 200-300 ms, Latenz 3 */
+        static const ble_gap_conn_params_t cp = { 160, 240, 3, 600 };
+        cp_done = sd_ble_gap_conn_param_update(conn, &cp) == NRF_SUCCESS;
+    }
+}
+
+static void fatal(void) { for (;;) { } }        /* Watchdog uebernimmt */
+static void sd_fault(uint32_t id, uint32_t pc, uint32_t info) { (void)id; (void)pc; (void)info; fatal(); }
+#define CHECK(x) do { if ((x) != NRF_SUCCESS) fatal(); } while (0)
+
+static void char_add(uint16_t svc, ble_uuid_t u, int rd_, int wr_, int nt, uint16_t init, uint16_t max, const void *val, ble_gatts_char_handles_t *h)
+{
+    ble_gatts_char_md_t md;
+    ble_gatts_attr_md_t am, cm;
+    ble_gatts_attr_t at;
+    memset(&md, 0, sizeof md); memset(&am, 0, sizeof am); memset(&cm, 0, sizeof cm); memset(&at, 0, sizeof at);
+    BLE_GAP_CONN_SEC_MODE_SET_OPEN(&cm.read_perm);
+    BLE_GAP_CONN_SEC_MODE_SET_OPEN(&cm.write_perm);
+    cm.vloc = BLE_GATTS_VLOC_STACK;
+    md.char_props.read = rd_ != 0;
+    md.char_props.write = wr_ != 0;
+    md.char_props.notify = nt != 0;
+    if (nt) md.p_cccd_md = &cm;
+    if (rd_) BLE_GAP_CONN_SEC_MODE_SET_OPEN(&am.read_perm); else BLE_GAP_CONN_SEC_MODE_SET_NO_ACCESS(&am.read_perm);
+    if (wr_) BLE_GAP_CONN_SEC_MODE_SET_OPEN(&am.write_perm); else BLE_GAP_CONN_SEC_MODE_SET_NO_ACCESS(&am.write_perm);
+    am.vlen = 1;
+    am.vloc = BLE_GATTS_VLOC_STACK;
+    at.p_uuid = &u; at.p_attr_md = &am; at.init_len = init; at.max_len = max; at.p_value = (uint8_t *)(uintptr_t)val;
+    if (sd_ble_gatts_characteristic_add(svc, &md, &at, h) != NRF_SUCCESS) fatal();
+}
+
+static void ble_init(void)
+{
+    static const nrf_clock_lf_cfg_t lf = { NRF_CLOCK_LF_SRC_RC, 16, 2, 0 };
+    CHECK(sd_softdevice_enable(&lf, sd_fault));
+    ble_enable_params_t p;
+    memset(&p, 0, sizeof p);
+    p.common_enable_params.vs_uuid_count = 5;
+    p.gatts_enable_params.attr_tab_size = BLE_GATTS_ATTR_TAB_SIZE_DEFAULT;
+    p.gap_enable_params.periph_conn_count = 1;
+    uint32_t ram = 0x20002080UL;
+    CHECK(sd_ble_enable(&p, &ram));
+
+    ble_gap_conn_sec_mode_t sm;
+    BLE_GAP_CONN_SEC_MODE_SET_NO_ACCESS(&sm);
+    CHECK(sd_ble_gap_device_name_set(&sm, (const uint8_t *)"Firefly", 7));
+    for (int i = 0; i < 4; i++) {
+        ble_uuid128_t b;
+        memcpy(b.uuid128, uuid_base[i], 16);
+        uuid[i].uuid = b.uuid128[12] | b.uuid128[13] << 8;
+        CHECK(sd_ble_uuid_vs_add(&b, &uuid[i].type));
+    }
+    CHECK(sd_ble_gap_address_get(&addr0));
+
+    ble_uuid128_t mb;
+    ble_uuid_t u;
+    uint16_t svc;
+    memcpy(mb.uuid128, mac_base, 16);
+    u.uuid = 0x0001;
+    CHECK(sd_ble_uuid_vs_add(&mb, &u.type));
+    CHECK(sd_ble_gatts_service_add(BLE_GATTS_SRVC_TYPE_PRIMARY, &u, &svc));
+    static const uint8_t zero[16];
+    u.uuid = 0x0002; char_add(svc, u, 0, 1, 0, 1, 20, zero, &h_cmd);
+    u.uuid = 0x0003; char_add(svc, u, 1, 0, 1, 16, 16, zero, &h_status);
+    u.uuid = 0x0004; char_add(svc, u, 1, 0, 0, sizeof cfg, sizeof cfg, &cfg, &h_cfg);
+    u.uuid = 0x0005; char_add(svc, u, 1, 0, 0, sizeof log_buf, sizeof log_buf, log_buf, &h_log);
+    static const uint8_t feat[2] = { 2, 0 };                         /* kann nur Kurbelumdrehungen */
+    ble_gatts_char_handles_t dummy;
+    u.type = BLE_UUID_TYPE_BLE; u.uuid = 0x1816;
+    CHECK(sd_ble_gatts_service_add(BLE_GATTS_SRVC_TYPE_PRIMARY, &u, &svc));
+    u.uuid = 0x2A5B; char_add(svc, u, 0, 0, 1, 5, 11, zero, &h_csc);
+    u.uuid = 0x2A5C; char_add(svc, u, 1, 0, 0, 2, 2, feat, &dummy);
+
+    role = want_role = base_role();
+    if (!role_apply(role)) fatal();
+}
+
+/* ---------- Taste und Status-LED ---------- */
+static void press(void)
+{
+    btn_ok = 1;
+    t_btn = ticks;
+    note(L_BTN);
+    if (role == ROLE_SETUP) setup_exit();
+    else if (!light) light_on(0);
+    else if (cur_mode + 1 < cfg.mode_count) light_on(cur_mode + 1);
+    else light_off();
+}
+
+static void ui_tick(void)
+{
+    static uint32_t down, t_ui, col_was;
+    static int armed;
+    int hold = 0;
+    if (!(rd(IN) & (1UL << BTN))) {
+        if (armed) { down++; hold = down >= HOLD_SETUP; if (down >= HOLD_QUIT) quit = 1; }
+    } else {
+        if (armed && down >= HOLD_SETUP && !quit) { btn_ok = 1; t_btn = ticks; if (role != ROLE_SETUP) setup_enter(); }
+        else if (armed && down >= 1 && !quit) { press(); t_ui = ticks; }
+        armed = 1;
+        down = 0;
+    }
+    if (ticks - (btn_ok ? t_btn : 0) >= (btn_ok ? LIMIT_OK_S : LIMIT_S) * HZ) quit = 1;
+
+    int up = conn != BLE_CONN_HANDLE_INVALID;
+    int ready = role == ROLE_WATCH ? up : anc == A_READY;
+    uint32_t col = !up ? S_BLUE : ready ? S_GREEN : S_RED;
+    if (col != col_was) { col_was = col; t_ui = ticks; }
+    int fresh = ticks - t_ui < 120 * HZ;
+    uint32_t ph = (ticks - t_ui) % (fresh ? 2 * HZ : 8 * HZ);
+    int on = ph < 2 || (bat_low && ph >= 10 && ph < 12);
+    if (!cfg.status && ready && !fresh && !bat_low) on = 0;          /* auf Wunsch dunkel, wenn alles gut ist */
+    if (want_role == ROLE_SETUP) { col = S_BLUE | S_GREEN; on = (role == ROLE_SETUP && up) || ticks % HZ < HZ / 2; }
+    if (hold) { col = S_BLUE; on = 1; }
+    if (quit) { preview = 0; if (light) light_off(); render(); col = S_ALL; on = 1; }
+    wr(OUTSET, S_ALL);
+    if (on) wr(OUTCLR, col);
+}
+
+void app_init(void)
+{
+    store_load();
+    note(L_START);
+    wr(OUTSET, S_ALL | (1UL << PWR));
+    wr(OUTCLR, LIGHTS);
+    static const uint8_t outs[] = { WHITE, RED_R, RED_L, RING, YELLOW, PWR, 29, 30, 31 };
+    for (unsigned i = 0; i < sizeof outs; i++) wr(CNF(outs[i]), 3);
+    wr(CNF(BTN), 0xC);
+    wr(CNF(CHG), 0xC);
+    ble_init();
+}
+
+void app_poll(void)
+{
+    static uint32_t last;
+    static union { ble_evt_t e; uint8_t b[sizeof(ble_evt_t) + GATT_MTU_SIZE_DEFAULT]; uint32_t align; } ev;
+    uint32_t soc;
+    uint16_t len = sizeof ev;
+    while (sd_evt_get(&soc) == NRF_SUCCESS) {
+        if (soc == NRF_EVT_FLASH_OPERATION_SUCCESS) {
+            fl = fl == FL_ERASING ? FL_WRITE_REQ : fl == FL_WRITING ? FL_IDLE : fl;
+            push = 1;                /* Mac sieht sofort, dass gespeichert ist */
+        }
+        else if (soc == NRF_EVT_FLASH_OPERATION_ERROR && (fl == FL_ERASING || fl == FL_WRITING))
+            fl = FL_ERASE_REQ;
+    }
+    while (sd_ble_evt_get(ev.b, &len) == NRF_SUCCESS) { on_ble(&ev.e); len = sizeof ev; }
+    if (ticks != last) {
+        last = ticks;
+        ui_tick();
+        flash_step();
+        bat_tick();
+        ble_tick();
+        watch_tick();
+        mac_tick();
+        light_tick();
+        if (!quit) wr(0x40010600UL, 0x6E524635UL);
+    }
+}
+
+#ifndef HOST_TEST
+/* ---------- Start, Rueckweg, Interrupts ---------- */
+#define DFU_START 0xB1UL
+#define APP_START 0x1C000UL
+extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _estack;
+
+__attribute__((noreturn)) static void plain_reset(void)
+{
+    wr(0x4000051CUL, DFU_START);
+    __asm__ volatile("dsb");
+    wr(0xE000ED0CUL, 0x05FA0004UL);
+    __asm__ volatile("dsb");
+    for (;;) { }
+}
+
+/* Ablauf wie in dfu_return_test (am Geraet bewiesen); SoftDevice ist hier schon aus. */
+__attribute__((noreturn, noinline)) static void enter_bootloader(void)
+{
+    wr(0x4000051CUL, DFU_START);
+    uint32_t boot = rd(0x10001014UL);
+    if ((boot & 0x3FFUL) || boot <= APP_START || boot >= 0x80000UL) plain_reset();
+    uint32_t sp = rd(boot), pc = rd(boot + 4);
+    if ((sp & 3UL) || sp <= 0x20000000UL || sp > 0x20010000UL ||
+        !(pc & 1UL) || pc <= boot || pc >= 0x80000UL) plain_reset();
+    register uint32_t r0 __asm__("r0") = boot;
+    __asm__ volatile("svc 0x13" : "+r"(r0) :: "r1", "r2", "r3", "r12", "lr", "cc", "memory");
+    if (r0 != 0) plain_reset();
+    wr(0xE000E180UL, rd(0xE000E100UL));
+    wr(0xE000E280UL, 0xFFFFFFFFUL);
+    __asm__ volatile("dsb\n isb\n msr msp, %0\n mov lr, %2\n bx %1\n"
+                     :: "r"(sp), "r"(pc), "r"(0xFFFFFFFFUL) : "lr");
+    __builtin_unreachable();
+}
+
+static void Hang(void) { for (;;) { } }         /* Watchdog -> Reset -> Bootloader */
+
+static void RTC1_Handler(void)
+{
+    wr(0x40011100UL, 0);
+    (void)rd(0x40011100UL);
+    ticks++;
+}
+static void SWI2_Handler(void) { }              /* weckt nur die Hauptschleife */
+
+__attribute__((noreturn)) void Reset_Handler(void)
+{
+    __asm__ volatile("svc 0x11" ::: "r0", "r1", "r2", "r3", "r12", "lr", "cc", "memory");
+    uint32_t why = rd(0x40000400UL);
+    wr(0x40000400UL, 0xFFFFFFFFUL);
+
+    if (!(rd(0x40010400UL) & 1)) {              /* Watchdog: 4 s, laeuft auch im Schlaf */
+        if (why & 2) enter_bootloader();        /* letzter Reset kam vom Watchdog */
+        wr(P0 + 0x700 + 4 * BTN, 0xC);
+        for (volatile uint32_t i = 0; i < 20000; i++) { }
+        if (!(rd(IN) & (1UL << BTN))) enter_bootloader();   /* Taste beim Start gehalten */
+        wr(0x4001050CUL, 1);
+        wr(0x40010504UL, 4 * 32768UL - 1);
+        wr(0x40010508UL, 1);
+        wr(0x40010000UL, 1);
+    } else {
+        Hang();                                 /* unerwarteter Reset mit laufendem Watchdog */
+    }
+
+    uint32_t *s = &_sidata, *d = &_sdata;
+    while (d < &_edata) *d++ = *s++;
+    for (d = &_sbss; d < &_ebss; ) *d++ = 0;
+    __asm__ volatile("" ::: "memory");
+
+    CHECK(sd_softdevice_vector_table_base_set(APP_START));
+    app_init();
+
+    wr(0xE000E400UL + 0x10, (rd(0xE000E400UL + 0x10) & ~0x0000FF00UL) | 0x0000C000UL);  /* RTC1 (17): Prio 6 */
+    wr(0xE000E400UL + 0x14, (rd(0xE000E400UL + 0x14) & ~0x00FF0000UL) | 0x00C00000UL);  /* SWI2 (22): Prio 6 */
+    wr(0xE000E100UL, (1UL << 17) | (1UL << 22));
+    wr(0x40011508UL, 1023);                     /* RTC1: 32 Hz */
+    wr(0x40011304UL, 1);
+    wr(0x40011000UL, 1);
+    for (;;) { app_poll(); (void)sd_app_evt_wait(); }
+}
+
+__attribute__((section(".isr_vector"), used))
+void (*const g_vectors[64])(void) = {
+    (void (*)(void))(&_estack), Reset_Handler,
+    [2 ... 32] = Hang, [33] = RTC1_Handler, [34 ... 37] = Hang, [38] = SWI2_Handler, [39 ... 63] = Hang
+};
+#endif

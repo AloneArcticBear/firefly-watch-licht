@@ -1,0 +1,21 @@
+#claude
+# Fremdes Material (Lumos, Nordic): nicht weitergeben
+apk_analysis_claude/
+firmware_backup_claude/
+fw_analysis_claude/
+nordic_sdk/
+# Test-Firmware ohne sicheren Rueckweg: nur Quelltext
+custom_fw_claude/gpio_scan/*.zip
+custom_fw_claude/gpio_scan/*.bin
+custom_fw_claude/led_scan/*.zip
+custom_fw_claude/led_scan/*.bin
+*GESPERRT*
+*NICHT_FLASHEN*
+# Gebautes und Lokales
+.venv/
+__pycache__/
+*.elf
+*.app/
+.DS_Store
+.claude/
+.env*
