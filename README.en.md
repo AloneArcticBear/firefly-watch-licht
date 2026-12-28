@@ -7,7 +7,7 @@
 
 This project consists of custom firmware for the *Lumos Firefly* bike light and a Mac app to set it up.
 
-**[⬇️ Download the ready-made firmware and Mac app](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v1.15)**
+**[⬇️ Download the ready-made firmware and Mac app](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v1.16)**
 
 ![Mac app: setting up a light mode](bilder_claude/modus.png)
 
@@ -28,6 +28,8 @@ It is easy to forget to turn on the light by hand before every ride. You start t
 - **Ride list:** the Mac app shows when and how long you rode with light and roughly how much battery it used
 - **Power use per mode:** the Mac app shows roughly how much battery each light mode uses and how long it will still last
 - **Brake light and turn signals:** the light can receive the radio signals of a Lumos remote. This is off by default. [Here is how](#brake-light-and-turn-signals)
+- **Own name and several lights:** each Firefly can have its own name, and the app keeps their settings apart. [Here is how](#name-and-several-lights)
+- **Share modes:** save light modes as a file and load them again
 - **Completely off:** no light and no radio until you press the button or put the light on the charging pad
 - **Charging display:** on the charging pad the light shows how full it is
 - **Battery on the iPhone:** the light reports its battery to the paired iPhone. [Here is how](#battery-on-the-iphone)
@@ -93,7 +95,18 @@ From version 1.15, on the "Power use" page of the Mac app:
 - For each mode it shows roughly how many percent of battery it uses per hour. This starts as an estimate; after longer use the light measures it.
 - Below that you see which mode was on, when and for how long. The light remembers the last 66 entries.
 - The history on the "Battery" page marks when the light was on and in which mode.
-- For tinkering there is a debug mode on the "Light" page. It shows the raw battery voltage (calculated, not compared with a meter).
+- For tinkering there is a debug mode on the "Light" page. On the "Battery" page it shows the raw battery voltage and, from version 1.16, also what the light measures and how that becomes volts (calculated, not compared with a meter).
+
+## Name and several lights
+
+From version 1.16, with the Mac app:
+
+- **Rename:** on the "Light" page, type the name and click **Rename**. 12 characters at most; letters with accents count double, emojis usually four times. The iPhone and watch may keep showing the old name for a while.
+- **Several Fireflys:** if more than one is in connect mode, the app asks "Which light?". Switch with **Other light** at the top right. Each light keeps its own settings. This has only been tested with simulated lights, not with two real ones.
+
+## Share modes
+
+Next to "Add mode" there is a share button. Use it to save one or all modes as a file, or to load some. Before you apply them, the app shows what is in the file. Loaded modes are only stored on the light after you save them to the light.
 
 ## Brake light and turn signals
 
@@ -114,7 +127,7 @@ From version 1.15 the light can receive the brake, turn signals and group mode o
 
 ## Battery signal while the light is on
 
-From version 1.15 the light should also broadcast its battery level while it is on, even while the watch is connected. In nRF Connect, under "Scanner", it is then called "Firefly 50 %", for example. This has not been confirmed on a real light yet.
+From version 1.15 the light also broadcasts its battery level while it is on, even while the watch is connected. In nRF Connect, under "Scanner", it is then called "Firefly 50 %", for example. The iPhone itself does not show the battery during a workout, because the light is then connected to the watch.
 
 ## While charging
 
@@ -184,10 +197,10 @@ With the watch as the trigger, the connection on the pad pauses while the light 
 **Before you start:** get the original firmware and write down your version. [Here is how](BACK_TO_ORIGINAL_claude.md#step-1-get-the-original-file). It is not included here because it belongs to Lumos. Without it you cannot go back to the original.
 
 1. Charge the light.
-2. Download `Firefly-Firmware-1.15.zip` from the [release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v1.15) to your iPhone. Do not unpack it.
+2. Download `Firefly-Firmware-1.16.zip` from the [release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v1.16) to your iPhone. Do not unpack it.
 3. Connect to the light in nRF Connect (it is called `FFPVT`), tap the DFU icon and choose the file. Already have an older custom firmware on it? Then first hold the button for 5 s until all colours light up. After that the light often appears without a name or as `DfuTarg`.
 4. Press the button once briefly. The light must turn on.
-5. Download `Firefly-Mac-App-1.15.zip` from the [release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v1.15), unpack it and open `Firefly_1.15.app` (Mac with Apple chip). macOS blocks the first start: System Settings → Privacy & Security → "Open Anyway". If macOS then asks about Bluetooth, click "Allow", otherwise the app cannot find the light. Or build it yourself, Apple's Command Line Tools are enough:
+5. Download `Firefly-Mac-App-1.16.zip` from the [release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v1.16), unpack it and open `Firefly_1.16.app` (Mac with Apple chip). macOS blocks the first start: System Settings → Privacy & Security → "Open Anyway". If macOS then asks about Bluetooth, click "Allow", otherwise the app cannot find the light. From version 1.16 the app tells you if that question is still open. Or build it yourself, Apple's Command Line Tools are enough:
    ```bash
    cd mac_app_claude && ./app_bauen.sh
    ```
@@ -210,7 +223,7 @@ Putting V1.26 back worked on one light. Going back directly from the custom firm
 
 ## Safety
 
-- **Version 1.15 runs on a real light.** Confirmed: light and button, the way into update mode, the cycling workout on the watch, the Mac app, and pairing, brake and turn signals with the ESP32. Confirmed with firmware 12: charging is detected, the iPhone pairs and shows the battery. The battery reserve, the "Pair iPhone" button and the battery signal while the light is on have only been tested in the simulator so far. [Firmware 10](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v10) has been in use for longer.
+- **Version 1.16 runs on a real light.** The new features (name, several lights, sharing modes, measurements) have not been confirmed there one by one yet; they are tested in the simulator. Confirmed with version 1.15: light and button, the way into update mode, the cycling workout on the watch, the Mac app, the battery signal while the light is on, and pairing, brake and turn signals with the ESP32. Confirmed with firmware 12: charging is detected, the iPhone pairs and shows the battery. The battery reserve and the "Pair iPhone" button have only been tested in the simulator so far. [Firmware 10](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v10) has been in use for longer.
 - Only flash packages from `firefly_v…`. The other folders are old experiments.
 - The firmware has a built-in way back to update mode: hold the button for 5 s. If the light is not used for a long time (30 days, or 90 days when completely off), it enters update mode by itself. After flashing, or if the battery was completely empty, this already happens after 60 minutes if you never press the button.
 - The light's bootloader and Bluetooth part are not overwritten. Some risk still remains.
@@ -222,7 +235,7 @@ Most of these files are in German.
 
 | Folder / file | Contents |
 |---|---|
-| [`custom_fw_claude/firefly_v15/`](custom_fw_claude/firefly_v15/) | current firmware in C, simulator and tests |
+| [`custom_fw_claude/firefly_v16/`](custom_fw_claude/firefly_v16/) | current firmware in C, simulator and tests |
 | [`mac_app_claude/`](mac_app_claude/) | Mac app in SwiftUI |
 | [`esp32_fernbedienung_claude/`](esp32_fernbedienung_claude/README_claude.md) | test remote for the ESP32 |
 | [`FINDINGS_claude.md`](FINDINGS_claude.md) | everything about hardware, pins and versions |
@@ -232,7 +245,7 @@ Most of these files are in German.
 Build and test the firmware:
 
 ```bash
-cd custom_fw_claude/firefly_v15 && ./build.sh && ./test_alles.sh
+cd custom_fw_claude/firefly_v16 && ./build.sh && ./test_alles.sh
 ```
 
-You need `arm-none-eabi-gcc`, a Python environment in `.venv` with `capstone`, and the Nordic nRF5 SDK 11.0.0 in `nordic_sdk/nRF5_SDK_11.0.0/`. The tests run the real firmware in a simulator, with a simulated watch, iPhone and Mac.
+You need `arm-none-eabi-gcc`, a Python environment in `.venv` with `capstone`, and the Nordic nRF5 SDK 11.0.0 in `nordic_sdk/nRF5_SDK_11.0.0/`. The tests also compare with version 1.15, so run `custom_fw_claude/firefly_v15/build.sh` first. They run the real firmware in a simulator, with a simulated watch, iPhone and Mac.

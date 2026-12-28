@@ -103,7 +103,7 @@ struct GeneralEditor: View {
             }.pickerStyle(.radioGroup)
             Text(lamp.edited.trigger == 0
                  ? tr("So wie bisher. Dein iPhone bleibt mit der Lampe gekoppelt.")
-                 : tr("Die Lampe meldet sich bei der Uhr als Trittfrequenz-Sensor. Startest du ein Rad-Training, geht das Licht an. Die Mitteilungen vom iPhone gehen solange nicht.\n\nNur beim ersten Mal: speichern, auf „Fertig“ klicken, dann auf der Uhr: Einstellungen → Bluetooth → Firefly."))
+                 : tr("Die Lampe meldet sich bei der Uhr als Trittfrequenz-Sensor. Startest du ein Rad-Training, geht das Licht an. Die Mitteilungen vom iPhone gehen solange nicht.\n\nNur beim ersten Mal: speichern, auf „Fertig“ klicken, dann auf der Uhr: Einstellungen → Bluetooth → {0}.", lamp.displayName))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             Picker(tr("Dann startet"), selection: $lamp.edited.startMode) { ForEach(0..<lamp.edited.count, id: \.self) { Text(tr("Modus {0}", $0 + 1)) } }.fixedSize()
@@ -202,6 +202,7 @@ struct DeviceView: View {
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if lamp.status != nil { NameEditor(lamp: lamp) }
             HStack {
                 Button(tr("Grundeinstellung …")) { lamp.ask = 0 }
                 Button(tr("Kopplungen löschen …")) { lamp.ask = 1 }
@@ -226,7 +227,7 @@ struct DeviceView: View {
             Button([tr("Zurücksetzen"), tr("Löschen"), tr("Update-Modus starten"), tr("Koppeln starten")][ask ?? 0], role: (ask ?? 0) >= 2 ? nil : .destructive) { [lamp.reset, lamp.forget, lamp.update, lamp.pair][ask ?? 0]() }
             Button(tr("Abbrechen"), role: .cancel) {}
         } message: {
-            Text([tr("Deine Modi in der Lampe werden überschrieben."), tr("iPhone und Uhr musst du danach neu koppeln."), tr("Danach kannst du mit nRF Connect eine Firmware auf die Lampe laden. Das Licht geht nicht, bis du das gemacht hast."), tr("Steht „Firefly“ auf dem iPhone schon unter Einstellungen → Bluetooth? Tippe dort zuerst auf das (i) und dann auf „Dieses Gerät ignorieren“.")][ask ?? 0])
+            Text([tr("Deine Modi in der Lampe werden überschrieben."), tr("iPhone und Uhr musst du danach neu koppeln."), tr("Danach kannst du mit nRF Connect eine Firmware auf die Lampe laden. Das Licht geht nicht, bis du das gemacht hast."), tr("Steht „{0}“ auf dem iPhone schon unter Einstellungen → Bluetooth? Tippe dort zuerst auf das (i) und dann auf „Dieses Gerät ignorieren“.", lamp.displayName)][ask ?? 0])
         }
     }
 }
@@ -243,7 +244,19 @@ struct LanguagePicker: View {
 
 struct ConnectView: View {
     @ObservedObject var lamp: Lamp
+    private func signal(_ x: HeardLamp) -> some View {
+        let h = x.state
+        return VStack(spacing: 6) {
+            if let n = x.name { Text(n).font(.headline).lineLimit(1) } else if lamp.heardLamps.count > 1 { Text(tr("Lampe ohne Namen")).foregroundStyle(.secondary) }
+            Label(h.charging ? tr("Lädt: {0} %", h.percent) : tr("Licht an: {0} %", h.percent), systemImage: batteryIcon(h.percent, h.charging)).font(.title3.bold()).monospacedDigit()
+            ProgressView(value: Double(h.percent), total: 100).tint(h.charging || h.percent > 20 ? .green : .orange).frame(width: lamp.heardLamps.count > 1 ? 200 : 260).accessibilityLabel(tr("Akku"))
+            if !h.charging { Text(tr("Akku der Lampe")).font(.callout).foregroundStyle(.secondary) }     // sonst klingt es nach Helligkeit
+        }
+    }
     var body: some View {
+        GeometryReader { g in ScrollView { page.frame(maxWidth: .infinity, minHeight: g.size.height) } }          // mit vielen Lampen wird es hoeher als das Fenster
+    }
+    private var page: some View {
         VStack(spacing: 22) {
             Image(systemName: "lightbulb.led.fill").font(.system(size: 54)).foregroundStyle(.orange)
             if lamp.phase == .ready && lamp.oldFirmware {
@@ -253,23 +266,23 @@ struct ConnectView: View {
                 HStack { Button(tr("Nicht jetzt")) { lamp.finish() }; Button(tr("Update-Modus")) { lamp.update() }.buttonStyle(.borderedProminent) }
             } else if case .problem(let t) = lamp.phase {
                 Text(t).font(.title3).multilineTextAlignment(.center).frame(maxWidth: 420)
-            } else if lamp.pairing {
+            } else if lamp.phase == .askBluetooth || lamp.phase == .noBluetooth {
+                BluetoothHelp(denied: lamp.phase == .noBluetooth)
+            } else if lamp.pairing && !lamp.mustChoose {
                 Text(tr("Jetzt am iPhone koppeln")).font(.title2.bold())
                 VStack(alignment: .leading, spacing: 10) {
                     Label(tr("Öffne auf dem iPhone Einstellungen → Bluetooth."), systemImage: "1.circle.fill")
-                    Label(tr("Tippe unter „Andere Geräte“ auf „Firefly“ und dann auf „Koppeln“."), systemImage: "2.circle.fill")
+                    Label(tr("Tippe unter „Andere Geräte“ auf „{0}“ und dann auf „Koppeln“.", lamp.displayName), systemImage: "2.circle.fill")
                     Label(tr("Die kleine LED blinkt violett. Wird sie grün, hat es geklappt."), systemImage: "3.circle.fill")
                 }.font(.title3).frame(maxWidth: 460, alignment: .leading)
                 Text(tr("Du hast 3 Minuten. Drück solange nicht auf die Taste, das bricht ab. Ist noch ein anderes iPhone mit der Lampe gekoppelt? Schalte dort so lange Bluetooth aus. Zu spät? Verbinde die Lampe wieder mit der App und klicke noch einmal auf den Knopf.")).multilineTextAlignment(.center).frame(maxWidth: 440).font(.callout).foregroundStyle(.secondary)
                 Button(tr("Fertig")) { lamp.pairing = false }.buttonStyle(.borderedProminent)
             } else {
-                if let h = lamp.heard {
-                    VStack(spacing: 6) {
-                        Label(h.charging ? tr("Lädt: {0} %", h.percent) : tr("Licht an: {0} %", h.percent), systemImage: batteryIcon(h.percent, h.charging)).font(.title3.bold()).monospacedDigit()
-                        ProgressView(value: Double(h.percent), total: 100).tint(h.charging || h.percent > 20 ? .green : .orange).frame(width: 260).accessibilityLabel(tr("Akku"))
-                        if !h.charging { Text(tr("Akku der Lampe")).font(.callout).foregroundStyle(.secondary) }     // sonst klingt es nach Helligkeit
-                    }
+                if !lamp.heardLamps.isEmpty {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(lamp.heardLamps.count > 1 ? 220 : 280), spacing: 24, alignment: .top), count: min(2, lamp.heardLamps.count)), spacing: 18) { ForEach(lamp.heardLamps) { signal($0) } }
                 }
+                let choose = lamp.mustChoose && lamp.phase == .searching
+                if choose && lamp.choices.count > 1 { ChoiceList(lamp: lamp) } else {
                 Text(lamp.goodbye.isEmpty ? tr("Lampe verbinden") : lamp.goodbye).font(.title2.bold()).multilineTextAlignment(.center)
                 VStack(alignment: .leading, spacing: 10) {
                     Label(tr("Drück die Taste an der Lampe dreimal schnell."), systemImage: "1.circle.fill")
@@ -277,10 +290,14 @@ struct ConnectView: View {
                 }.font(.title3)
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text(lamp.phase == .connecting ? tr("Lampe gefunden, verbinde …") : tr("Suche die Lampe …")).foregroundStyle(.secondary) }
                 Text(tr("Klappt es nicht oder ist noch Firmware 8 oder 9 drauf? Halte die Taste, bis die LED blau leuchtet, und lass dann los.")).multilineTextAlignment(.center).frame(maxWidth: 440).font(.callout).foregroundStyle(.secondary)
-                if lamp.changed { Text(tr("Deine ungespeicherten Änderungen bleiben erhalten.")).font(.callout).foregroundStyle(.orange) }
+                    if choose { ChoiceList(lamp: lamp) }                   // nur die eben verlassene: weiter nach der anderen suchen
+                }
+                let open = lamp.unsaved
+                if !open.isEmpty { Text(lamp.known.count < 2 ? tr("Deine ungespeicherten Änderungen bleiben erhalten.") : tr("Ungespeicherte Änderungen bleiben erhalten, bis du die App schließt: {0}", open.joined(separator: ", "))).font(.callout).foregroundStyle(.orange).multilineTextAlignment(.center).frame(maxWidth: 440) }
+                if !lamp.known.isEmpty && lamp.phase == .searching { KnownList(lamp: lamp) }
             }
             LanguagePicker(lamp: lamp).controlSize(.small).padding(.top, 8)
-        }.padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.padding(40)
     }
 }
 
@@ -321,11 +338,18 @@ struct MainView: View {
     }
     var body: some View {
         if lamp.phase != .ready || lamp.saved == nil || lamp.oldFirmware { ConnectView(lamp: lamp) } else {
+            VStack(spacing: 0) {
+            LampBar(lamp: lamp)
+            Divider()
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: Self.gap) {
                     Text(lamp.edited.count > 1 ? tr("Modi der Taste, zum Sortieren ziehen") : tr("Modi der Taste")).font(.caption).foregroundStyle(.secondary).padding(.leading, 8)
                     ForEach(0..<lamp.edited.count, id: \.self) { modeRow($0) }
-                    if lamp.edited.count < 5 { Button { lamp.addMode() } label: { Label(tr("Modus dazu"), systemImage: "plus") }.buttonStyle(.borderless).padding(8) }
+                    HStack(spacing: 0) {
+                        if lamp.edited.count < 5 { Button { lamp.addMode() } label: { Label(tr("Modus dazu"), systemImage: "plus") }.buttonStyle(.borderless).padding(8) }
+                        Spacer(minLength: 0)
+                        ShareMenu(lamp: lamp)
+                    }
                     Divider().padding(.vertical, 8)
                     row(tr("Allgemein"), "gearshape", general)
                     row(tr("Lampe"), "lightbulb", device)
@@ -359,6 +383,7 @@ struct MainView: View {
                         Button(tr("Auf Lampe speichern")) { lamp.save() }.buttonStyle(.borderedProminent).keyboardShortcut("s").disabled(!lamp.canSave)
                     }.padding(14)
                 }
+            }
             }
         }
     }

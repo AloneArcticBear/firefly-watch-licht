@@ -76,7 +76,7 @@ func mouseDrag(_ lamp: Lamp, from: Int, rows: Int, picture: String?) {
     let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 660), styleMask: [.borderless], backing: .buffered, defer: false)
     let v = NSHostingView(rootView: MainView(lamp: lamp).frame(width: 820, height: 660).background(Color(nsColor: .windowBackgroundColor)))
     w.contentView = v; w.setFrameOrigin(NSPoint(x: -9000, y: -9000)); w.orderFrontRegardless(); v.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.3)); defer { w.orderOut(nil) }
-    let y0 = 660 - (12 + 14 + 3 + 22 + 47 * Double(from))
+    let y0 = 660 - (LampBar.height + 1 + 12 + 14 + 3 + 22 + 47 * Double(from))          // oben steht die Leiste mit dem Lampennamen
     func send(_ t: NSEvent.EventType, _ dy: Double) {
         w.sendEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: 90, y: y0 - dy), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
         RunLoop.main.run(until: Date().addingTimeInterval(0.03))
@@ -211,14 +211,105 @@ func testRaw(_ pictures: String?) {
     check(l.samples.map(\.raw) == [836, 830, 830, 830] && l.samples.last!.light, "nur neue Werte, 0 zaehlt nicht")
     for i in 0..<12000 { l.record(Status(st(800 + i % 7))!, at: t + 30 + Double(i)) }
     check(l.samples.count <= 9000 && Set(l.samples.map(\.id)).count == l.samples.count, "Speicher begrenzt")
-    let zeilen = l.samplesText.split(separator: "\n"); check(zeilen.count == l.samples.count + 1 && zeilen.allSatisfy { $0.split(separator: "\t", omittingEmptySubsequences: false).count == 6 }, "Kopieren: Tabelle")
+    let zeilen = l.samplesText.split(separator: "\n"); check(zeilen.count == l.samples.count + 1 && zeilen.allSatisfy { $0.split(separator: "\t", omittingEmptySubsequences: false).count == 9 }, "Kopieren: Tabelle"); testMeasured()
     let d = UserDefaults(suiteName: "firefly.test")!; d.removePersistentDomain(forName: "firefly.test")
     let a = Lamp(); a.store = d; let vorher = a.debug; a.debug = true; let b = Lamp(); b.store = d; check(!vorher && b.debug, "Debug-Modus: anfangs aus, bleibt gemerkt"); d.removePersistentDomain(forName: "firefly.test")
-    func bild(_ page: Int) -> Lamp { let l = Lamp(); l.live = false; l.phase = .ready; l.got(4, Config().bytes)
+    func bild(_ page: Int, fw: UInt8 = 16) -> Lamp { let l = Lamp(); l.live = false; l.phase = .ready; l.got(4, Config().bytes)
         for i in 0..<180 { l.record(Status(st(i < 60 ? 845 - i / 30 : i < 120 ? 822 - i / 20 : min(840, 826 + (i - 120) / 4), (60..<120).contains(i)))!, at: Date() - Double(180 - i) * 10) }
-        l.got(3, st(840)); l.debug = true; l.selected = page; return l }
-    for x in Lang.all.map(\.0) { Lang.choice = x; if let p = pictures { snapshot(bild(12), p + "/roh_\(x).png", height: 900); snapshot(bild(11), p + "/roh_lampe_\(x).png") } else { snapshot(bild(12), NSTemporaryDirectory() + "roh.png"); snapshot(bild(11), NSTemporaryDirectory() + "roh.png") } }
+        var s = st(840); s[1] = fw; l.got(3, s); if fw >= 16 { l.got(5, mes1([840, 841, 839, 840, 840, 842, 842, 841, 842, 843, 842, 4])) }; l.debug = true; l.selected = page; return l }
+    for x in Lang.all.map(\.0) { Lang.choice = x; if let p = pictures { snapshot(bild(12), p + "/roh_\(x).png", height: 1500); snapshot(bild(11), p + "/roh_lampe_\(x).png") } else { snapshot(bild(12), NSTemporaryDirectory() + "roh.png"); snapshot(bild(11), NSTemporaryDirectory() + "roh.png") } }
+    if let p = pictures { Lang.choice = "fr"; snapshot(bild(12), p + "/roh_schmal_fr.png", width: 760, height: 1600); Lang.choice = "de"; snapshot(bild(12), p + "/roh_dunkel_de.png", dark: true, height: 1500); snapshot(bild(12, fw: 14), p + "/roh_fw14_de.png", height: 1500) }
     Lang.choice = "de"; check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)")
+}
+func mes1(_ v: [Int]) -> [UInt8] { let d = Array("MES1".utf8) + v.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] }; return d + [UInt8](repeating: 0, count: 96 - d.count) }
+/// Rechenweg und Ansicht 19, ohne Simulator
+func testMeasured() {
+    check((500...1023).allSatisfy { r in abs(RawSample.pin(r) * 4 - RawSample.volt(r)) < 1e-12 } && abs(RawSample.pin(836) - 0.9797) < 0.0001 && abs(RawSample.volt(1) - 0.0046875) < 1e-9 && RawSample.text(RawSample.volt(725)) == "3,40 V" && RawSample.text(RawSample.volt(853)) == "4,00 V" && RawSample.text(RawSample.volt(896)) == "4,20 V", "Rechenweg: Pin x 4, Zahlen im Text stimmen")
+    let v = [836, 835, 837, 836, 836, 838, 838, 837, 0, 0, 0, 70], m = Measured(mes1(v))!
+    check(m.raw == 836 && m.single == [835, 837, 836, 836] && m.rest == 838 && m.latest == [838, 837] && m.age == 70, "Ansicht 19 gelesen, leere Plaetze weg")
+    check(Measured(mes1([Int](repeating: 0, count: 12)))?.rest == nil && Measured(Array(mes1(v).dropLast())) == nil && Measured(Array("NAM1".utf8) + [UInt8](repeating: 0, count: 92)) == nil && Measured(mes1([2000] + v.dropFirst())) == nil, "Ansicht 19: unbekannt, zu kurz, fremd, unmoeglich")
+    func lamp(_ f: UInt8) -> (Lamp, FakeLink) { let l = Lamp(), k = FakeLink(l, f); l.link = k; l.live = false; l.phase = .ready; l.got(4, Config().bytes); status(l, f); ruhe(); k.sent = []; return (l, k) }
+    func status(_ l: Lamp, _ f: UInt8, raw: Int = 836) { l.got(3, [1, f, 80, 8, 0, 0, UInt8(raw & 255), UInt8(raw >> 8)] + [UInt8](repeating: 0, count: 6)) }
+    func ruhe() { RunLoop.main.run(until: Date().addingTimeInterval(0.15)) }
+    let (l, k) = lamp(16)
+    status(l, 16); l.debug = true; status(l, 16); l.selected = 11; status(l, 16); ruhe(); check(k.sent.isEmpty, "ohne offene Seite oder Debug-Modus fragt die App nicht")
+    l.selected = 12; status(l, 16); ruhe(); status(l, 16); ruhe(); check(k.sent == [[0x35, 19]], "offen: einmal gefragt, dann 10 s Pause")
+    l.got(5, mes1(v)); check(l.samples.last?.rest == 838 && l.samplesText.split(separator: "\n").last!.hasSuffix("\t0,9797\t838\t3,928"), "Ruhewert steht in der Tabelle")
+    l.measuredAsked = Date() - 11; status(l, 16); ruhe(); check(k.sent.count == 2, "nach 10 s wieder")
+    k.sent = []; l.measuredAsked = .distantPast; l.edited.autoOff = 30; l.save(); status(l, 16); check(!k.sent.contains([0x35, 19]) && l.saving, "waehrend des Speicherns fragt die App nicht"); ruhe()
+    l.connected(); check(l.measured == nil, "nach neuem Verbinden zuerst leer")
+    let (a, ka) = lamp(15); a.debug = true; a.selected = 12; status(a, 15); ruhe(); check(ka.sent.isEmpty && !a.hasMeasured, "Firmware 1.15: keine Frage nach Ansicht 19")
+}
+/// Modi sichern und laden, ohne Dateidialog und ohne Simulator
+func testShare(_ pictures: String?) {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("firefly-test-" + UUID().uuidString); try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: dir) }
+    func modi(_ n: Int, _ von: Int = 0) -> [Mode] { (von..<(von + n)).map { i in var m = Mode(level: [10 + i, 0, 100, 20, 0]); for k in 0..<5 { m.setEffect(k, (i + k * 3) % 11); m.setSpeed(k, 5 + i * 31 + k); m.phase[k] = (i * 5 + k) % 16 }; return m } }
+    func lampe(_ m: [Mode], start: Int = 0) -> (Lamp, FakeLink) { var c = Config(); c.count = m.count; c.startMode = start; c.trigger = 1; c.days = 31; c.autoOff = 60; for (i, x) in m.enumerated() { c.modes[i] = x }; let l = Lamp(), k = FakeLink(l, 15); l.link = k; l.live = false; l.phase = .ready; l.got(4, c.bytes); return (l, k) }
+    func fehler(_ d: Data) -> String? { do { _ = try ModeFile.read(d); return nil } catch { return (error as? ModeFileError)?.text ?? "?" } }
+    func rest(_ a: Config, _ b: Config) -> Bool { var x = a, y = b; x.modes = y.modes; x.count = y.count; x.startMode = 0; y.startMode = 0; return x == y }
+
+    check(ModeFile.effects.count == Mode.effects.count && Set(ModeFile.effects).count == 11 && ModeFile.leds.count == 5 && Mode.fast == [5, 5, 5, 5, 10, 5, 16, 5, 10, 5, 5], "Namen vollstaendig, Grenzen wie in der Firmware")
+    var n = 0
+    for f in 0..<11 { for s in [Mode.fast[f], 16, 160] { for p in [0, 15] { for l in [0, 1, 100] { var m = Mode(level: [l, 0, 0, l, 0], fx: Array(repeating: f, count: 5), phase: Array(repeating: p, count: 5)); m.speed = Array(repeating: max(s, Mode.fast[f]), count: 5); check2((try? ModeFile.read(ModeFile.write([m]))) == [m], "hin und zurueck \(m)"); n += 1 } } } }
+    for g in Mode.presets { for p in g.1 { check2((try? ModeFile.read(ModeFile.write([p.1]))) == [p.1], "Vorlage " + p.0); n += 1 } }
+    for z in 1...5 { check2((try? ModeFile.read(ModeFile.write(modi(z)))) == modi(z), "\(z) Modi") }; check(true, "hin und zurueck gleich: \(n) einzelne Modi, 1 bis 5 zusammen")
+    let gut = ModeFile.write(modi(2)), text = String(decoding: gut, as: UTF8.self); Lang.choice = "it"; check(ModeFile.write(modi(2)) == gut, "Datei haengt nicht von der Sprache ab"); Lang.choice = "de"
+    let json = try! JSONSerialization.jsonObject(with: gut) as! [String: Any], modus = (json["modi"] as! [[String: Any]])[0], led = (modus["leds"] as! [String: [String: Any]])["weiss"]!
+    check(Set(json.keys) == ["format", "version", "modi"] && Set(modus.keys) == ["leds"] && Set(led.keys) == ["helligkeit_prozent", "muster", "tempo_16tel_sekunden", "versatz_16tel"] && gut.count < 4096, "nur Licht-Modi in der Datei, \(gut.count) Bytes")
+
+    func tausche(_ a: String, _ b: String) -> Data { let r = text.range(of: a)!; return Data(text.replacingCharacters(in: r, with: b).utf8) }
+    let h = "\"helligkeit_prozent\": 10", t = "\"tempo_16tel_sekunden\": 5", v = "\"versatz_16tel\": 0", mu = "\"muster\": \"dauer\""
+    let faelle: [(String, Data, String)] = [
+        ("leer", Data(), "keine Datei mit"), ("Text", Data("hallo".utf8), "keine Datei mit"), ("abgeschnitten", gut.prefix(gut.count / 2), "keine Datei mit"), ("Zufall", Data((0..<3000).map { _ in UInt8.random(in: 0...255) }), "keine Datei mit"),
+        ("nur Liste", Data("[1,2]".utf8), "keine Datei mit"), ("fremdes JSON", Data("{\"name\":\"x\"}".utf8), "keine Datei mit"), ("falsche Kennung", tausche("firefly-modi", "firefly-plan"), "keine Datei mit"), ("tief verschachtelt", Data((String(repeating: "[", count: 30000) + String(repeating: "]", count: 30000)).utf8), "keine Datei mit"),
+        ("riesig", gut + Data(repeating: 32, count: 70000), "zu groß"), ("Version 2", tausche("\"version\": 1", "\"version\": 2"), "neueren App"), ("Version 0", tausche("\"version\": 1", "\"version\": 0"), "keine Datei mit"), ("Version true", tausche("\"version\": 1", "\"version\": true"), "keine Datei mit"),
+        ("0 Modi", ModeFile.write([]), "1 bis 5"), ("6 Modi", ModeFile.write(modi(6)), "1 bis 5"), ("Modi kein Feld", Data("{\"format\":\"firefly-modi\",\"version\":1,\"modi\":3}".utf8), "1 bis 5"),
+        ("LED fehlt", tausche("\"ring-gelb\"", "\"ring-blau\""), "fünf LEDs"), ("Modus ist eine Zahl", Data("{\"format\":\"firefly-modi\",\"version\":1,\"modi\":[3]}".utf8), "fünf LEDs"),
+        ("Helligkeit 101", tausche(h, "\"helligkeit_prozent\": 101"), "zwischen 0 und 100"), ("Helligkeit -1", tausche(h, "\"helligkeit_prozent\": -1"), "zwischen 0 und 100"), ("Helligkeit riesig", tausche(h, "\"helligkeit_prozent\": 1e300"), "ganze Zahl"), ("Helligkeit 10,5", tausche(h, "\"helligkeit_prozent\": 10.5"), "ganze Zahl"),
+        ("Helligkeit true", tausche(h, "\"helligkeit_prozent\": true"), "ganze Zahl"), ("Helligkeit Text", tausche(h, "\"helligkeit_prozent\": \"10\""), "ganze Zahl"), ("Helligkeit null", tausche(h, "\"helligkeit_prozent\": null"), "ganze Zahl"), ("Helligkeit fehlt", tausche(h, "\"x\": 10"), "ganze Zahl"),
+        ("Tempo 161", tausche(t, "\"tempo_16tel_sekunden\": 161"), "zwischen 5 und 160"), ("Tempo 4 bei Dauerlicht", tausche(t, "\"tempo_16tel_sekunden\": 4"), "zwischen 5 und 160"), ("Tempo -3", tausche(t, "\"tempo_16tel_sekunden\": -3"), "zwischen 5 und 160"), ("Versatz 16", tausche(v, "\"versatz_16tel\": 16"), "zwischen 0 und 15"), ("Versatz -1", tausche(v, "\"versatz_16tel\": -1"), "zwischen 0 und 15"),
+        ("Muster unbekannt", tausche(mu, "\"muster\": \"strobo\""), "„strobo“"), ("Muster als Zahl", tausche(mu, "\"muster\": 3"), "ganze Zahl")]
+    for (name, d, w) in faelle { let f = fehler(d); check2(f?.contains(w) == true, "\(name): \(f ?? "angenommen!")") }; check(true, "\(faelle.count) kaputte und fremde Dateien abgelehnt, jede mit passender Meldung")
+    for f in 1..<11 { for s in [0, Mode.fast[f] - 1] { let d = tausche(mu, "\"muster\": \"\(ModeFile.effects[f])\""), z = String(decoding: d, as: UTF8.self).replacingOccurrences(of: t + ",", with: "\"tempo_16tel_sekunden\": \(s),"); check2(fehler(Data(z.utf8))?.contains("zu schnell") == true, "zu schnell: \(ModeFile.effects[f]) \(s)") } }; check(true, "zu schnelle Muster abgelehnt, auch bei Tempo 0")
+    let boese = ModeFile.clean("a\u{202E}b\nc\u{0}d\u{1B}[31m" + String(repeating: "x\u{301}", count: 5000)); check(boese.hasPrefix("abcd[31m") && boese.unicodeScalars.count <= 41 && boese.unicodeScalars.allSatisfy { $0.value >= 32 && $0.value != 0x202E }, "Text aus der Datei: ohne Steuerzeichen, gekuerzt")
+    let f0 = fehler(tausche(mu, "\"muster\": \"\\u202e\\n" + String(repeating: "y", count: 9000) + "\""))!; check(f0.count < 120 && !f0.contains("\n") && !f0.contains("\u{202E}"), "Meldung bleibt kurz")
+    for _ in 0..<3000 { var b = [UInt8](gut); for _ in 0..<Int.random(in: 1...3) { b[Int.random(in: 0..<b.count)] = UInt8.random(in: 0...255) }; if let m = try? ModeFile.read(Data(b)) { check2((1...5).contains(m.count) && m.allSatisfy { x in Mode(x.bytes) == x && (0..<5).allSatisfy { x.speed[$0] >= Mode.fast[x.fx[$0]] && x.speed[$0] <= 160 } }, "Zufall: nur Gueltiges kommt durch") } }; check(true, "3000 zufaellig veraenderte Dateien: kein Absturz, nur Gueltiges kommt durch")
+
+    // Dateien: sichern, was zu sehen ist; laden aendert erst nach der Auswahl etwas
+    let (l, k) = lampe(modi(3), start: 1), u = dir.appendingPathComponent("modi.json"), vorher = l.edited
+    l.edited.modes[2].level[0] = 77; let sicht = l.edited; l.storeFile(l.modeData()!, u); check(l.changed && !l.failed && (try? ModeFile.read(u)) == Array(sicht.modes[0..<3]) && l.edited == sicht, "alle Modi gesichert, auch die ungespeicherte Aenderung")
+    let eins = dir.appendingPathComponent("eins.json"); l.storeFile(l.modeData(2)!, eins); check((try? ModeFile.read(eins)) == [sicht.modes[2]] && l.modeData(3) == nil && l.modeData(-1) == nil, "ein Modus gesichert")
+    l.storeFile(l.modeData()!, dir.appendingPathComponent("fehlt/x.json")); check(l.failed, "Sichern fehlgeschlagen: Meldung"); l.discard(); check(l.edited == vorher, "zurueck")
+    let kaputt = dir.appendingPathComponent("kaputt.json"); try! Data("{".utf8).write(to: kaputt); let gross = dir.appendingPathComponent("gross.json"); try! Data(repeating: 32, count: 5_000_000).write(to: gross); let leer = dir.appendingPathComponent("leer.json"); try! Data().write(to: leer); let weg = dir.appendingPathComponent("weg.json")
+    let rohr = dir.appendingPathComponent("rohr.json"); mkfifo(rohr.path, 0o600)
+    for x in [kaputt, gross, leer, weg, dir, rohr, URL(fileURLWithPath: "/dev/zero")] { l.openFile(x); if case .problem? = l.incoming {} else { check(false, "abgelehnt: \(x.lastPathComponent)") }; l.take(replace: true); check2(l.edited == vorher && !l.changed, "nichts geaendert") }; l.incoming = nil; check(true, "kaputt, riesig, leer, weg, Ordner, Leitung, Geraet: abgelehnt, nichts geaendert")
+
+    l.openFile(eins); check(l.incoming == .modes([sicht.modes[2]], file: "eins.json") && l.edited == vorher && k.sent.isEmpty, "Laden zeigt erst die Vorschau")
+    l.take(replace: false); check(l.edited.count == 4 && l.edited.modes[0..<3] == vorher.modes[0..<3] && l.edited.modes[3] == sicht.modes[2] && l.edited.startMode == 1 && l.selected == 3 && l.incoming == nil && rest(l.edited, vorher), "Dazu: hinten angehaengt, Startmodus bleibt")
+    check(l.changed && l.saved == vorher && k.sent.isEmpty, "auf die Lampe geht dabei nichts"); l.discard(); check(l.edited == vorher && l.selected == 0, "Verwerfen holt alles zurueck")
+    let (voll, _) = lampe(modi(5), start: 4), v5 = voll.edited; voll.openFile(eins); voll.take(replace: false); check(voll.edited == v5 && voll.incoming != nil, "5 Modi voll: Dazu geht nicht")
+    voll.selected = 4; voll.take(replace: true); check(voll.edited.count == 1 && voll.edited.modes[0] == sicht.modes[2] && voll.edited.modes[1...].allSatisfy { $0 == Mode() } && voll.edited.startMode == 0 && voll.selected == 0 && rest(voll.edited, v5), "Ersetzen geht: Startmodus 1, Zeiten und Ausloeser bleiben")
+    let (drei, _) = lampe(modi(3)), d3 = drei.edited; drei.openFile(u); check2(!drei.fits(modi(3)), "Platz"); drei.take(replace: false); check(drei.edited == d3, "3 + 3 passt nicht"); drei.incoming = .modes(modi(2, 7), file: "x"); drei.take(replace: false); check(drei.edited.count == 5, "3 + 2 passt genau")
+    let (s, _) = lampe(modi(3), start: 1); s.incoming = .modes([modi(1, 9)[0], modi(3)[2], modi(3)[1]], file: "x"); s.take(replace: true); check(s.edited.startMode == 2, "Startmodus wandert mit, wenn er dabei ist"); s.selected = 10; s.incoming = .modes(modi(1), file: "x"); s.take(replace: true); check(s.edited.startMode == 0 && s.selected == 0 && Config(s.edited.bytes) == s.edited, "sonst der erste; Ergebnis ist fuer die Lampe gueltig")
+    s.phase = .searching; let s0 = s.edited; s.incoming = .modes(modi(2), file: "x"); s.take(replace: true); check(s.edited == s0, "ohne Verbindung nichts uebernehmen")
+
+    // Bilder: Menue in der Liste, Vorschau, Fehler
+    func blatt(_ l: Lamp, _ name: String, dark: Bool = false) {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 300), styleMask: [.titled], backing: .buffered, defer: false), h = NSHostingView(rootView: IncomingView(lamp: l).background(Color(nsColor: .windowBackgroundColor)))
+        w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); w.contentView = h; w.setContentSize(h.fittingSize); h.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let r = h.bitmapImageRepForCachingDisplay(in: h.bounds)!; h.cacheDisplay(in: h.bounds, to: r)
+        if let p = pictures { let f = p + "/\(name).png"; try! r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: f)); print("Bild:", f) }
+    }
+    let zeig = [Mode.presets[0].1[0].1, Mode(level: [30, 60, 60, 20, 90], fx: [3, 8, 8, 2, 9], speed: 20), Mode()]
+    for x in Lang.all.map(\.0) {
+        Lang.choice = x
+        let (a, _) = lampe(modi(2)), (b, _) = lampe(modi(5)); if let p = pictures { snapshot(a, p + "/teilen_liste_\(x).png") }
+        a.incoming = .modes(zeig, file: "Modi von der Tour.json"); blatt(a, "teilen_vorschau_\(x)"); b.incoming = .modes(zeig, file: "Modi.json"); blatt(b, "teilen_voll_\(x)")
+        for (n, d, _) in faelle { b.incoming = .problem(fehler(d)!, file: n) }; b.incoming = .problem(fehler(tausche(mu, "\"muster\": \"strobo\""))!, file: "x.json"); blatt(b, "teilen_fehler_\(x)")
+        for t in ["Alle Modi sichern …", "Diesen Modus sichern …", "Modi laden …", "Modi", "Modi als Datei sichern oder laden", "{0}: Das Muster ist zu schnell. Schnelles Blitzen kann Anfälle auslösen.", "Die Datei lässt sich nicht lesen."] { _ = tr(t) }
+    }
+    Lang.choice = "de"; let (a, _) = lampe(modi(5)); a.incoming = .modes(zeig, file: "Modi.json"); blatt(a, "teilen_vorschau_dunkel", dark: true); a.incoming = nil; if let p = pictures { snapshot(a, p + "/teilen_liste_dunkel.png", dark: true, width: 760) }
+    check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)"); print("ALLE OK")
 }
 func testVersion(_ pictures: String?) {
     let app = Lamp.appVersion, teile = app.split(separator: "."), n = Int(teile.count > 1 ? teile[1] : "") ?? 0
@@ -412,6 +503,140 @@ func testSignals(_ pictures: String?) {
     }
     check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)")
 }
+extension LampName {
+    static let testBad = ["abcdefghijklm", "Schönes Räder", "🚲🚲🚲🚲", " Rad", "Rad ", " ", "a\tb", "a\u{7F}", "a\u{85}b", "FFPVT", "xffPvtx", "DFU", "Mein dfu", "Lumos", "xLUMOSx", "LMM1", "a lmm"]
+}
+/// Spielt eine ganze Lampe: Einstellungen, Name, Neustart. Mehrere davon haengen an einem Funk (FakeAir).
+final class FakeLamp {
+    let id: String, firmware: UInt8; var name: String, config = Config(), sent: [[UInt8]] = [], parts: [UInt8] = [], view: UInt8 = 0
+    var refuse: Set<UInt8> = [], silent: Set<UInt8> = [], lies: String?, junk = false, views: [UInt8] = []
+    init(_ id: String, _ name: String, _ fw: UInt8 = 16, level: Int) { self.id = id; self.name = name; firmware = fw; config.modes[0] = Mode(level: [level, 0, 0, 0, 0]) }
+    var status: [UInt8] { [1, firmware, 62, 8, 0, 0, 0x20, 3] + [UInt8](repeating: 0, count: 4) }
+    func act(_ d: [UInt8]) -> Bool {
+        if refuse.contains(d[0]) { return false }
+        switch d[0] {
+        case 0x10: if d[1] == 0 { parts = [] }; parts += d[2...]; return true
+        case 0x11: guard let c = Config(parts), Int(crc16(parts)) == Int(d[1]) | Int(d[2]) << 8 else { return false }; config = c; return true
+        case 0x35: view = d[1]; return d[1] < (firmware >= 16 ? 20 : 18) && !views.contains(d[1])
+        case 0x3B: guard firmware >= 16 else { return false }; name = d.count > 1 ? String(decoding: d[1...], as: UTF8.self) : "Firefly"; return true
+        default: return true
+        }
+    }
+    func value(_ n: Int) -> [UInt8] {
+        if n == 4 { return config.bytes }
+        guard view == 18 else { return [UInt8](repeating: 0, count: 96) }
+        let b = Array((lies ?? name).utf8), own = b == Array("Firefly".utf8) ? [] : b
+        return junk ? [UInt8](repeating: 65, count: 96) : Array("NAM1".utf8) + [UInt8(own.count), 12, 0, 0] + own + [UInt8](repeating: 0, count: 88 - own.count)
+    }
+}
+final class FakeAir: Link {
+    let lamp: Lamp; var on: FakeLamp?, all: [FakeLamp] = [], wishes: [String] = [], cuts = 0, delay = 0.0, stay = false
+    init(_ l: Lamp, _ a: [FakeLamp]) { lamp = l; all = a; l.link = self }
+    private func later(_ f: @escaping () -> Void) { if delay > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: f) } else { DispatchQueue.main.async(execute: f) } }
+    func join(_ x: FakeLamp) { on = x; lamp.connected(x.id, name: x.name); lamp.got(3, x.status + [0, 0], from: x.id) }
+    func drop() { on = nil; lamp.lost() }
+    func connect(_ id: String) { wishes.append(id); later { if let x = self.all.first(where: { $0.id == id }) { self.join(x) } } }
+    func disconnect() { cuts += 1; drop() }
+    func write(_ d: [UInt8]) {
+        guard let x = on else { return }; x.sent.append(d)
+        later { self.lamp.written(ok: true, from: x.id); if x.silent.contains(d[0]) { return }; let ok = x.act(d); self.lamp.got(3, x.status + [d[0], ok ? 1 : 0], from: x.id); if d[0] == 0x30, !self.stay, self.on === x { self.drop() } }
+    }
+    func read(_ n: Int) { guard let x = on else { return }; later { self.lamp.got(n, x.value(n), from: x.id) } }
+}
+/// Mehrere Lampen, Namen, Erlaubnis: alles ohne Bluetooth
+func testLamps(_ pictures: String?) {
+    func warte(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    let d = UserDefaults(suiteName: "firefly.test")!; func leer() { d.removePersistentDomain(forName: "firefly.test") }; leer(); defer { leer() }
+    // Erlaubnis
+    let H = Lamp.help
+    check(H(.unclear, .notAsked, 0) == nil && H(.unclear, .notAsked, 1.4) == nil && H(.unclear, .notAsked, 1.5) == .askBluetooth && H(.unauthorized, .notAsked, 2) == .askBluetooth, "Frage von macOS offen: nach 1,5 s kommt die Hilfe")
+    check(H(.unauthorized, .denied, 0) == .noBluetooth && H(.unclear, .denied, 0) == .noBluetooth && H(.unauthorized, .allowed, 0) == .noBluetooth, "abgelehnt: sofort sagen")
+    check([BluetoothAccess.notAsked, .denied, .allowed].allSatisfy { H(.on, $0, 9) == .searching } && H(.unclear, .allowed, 9) == .searching && H(.unclear, .allowed, 1) == nil, "erlaubt: es geht von selbst weiter")
+    if case .problem = H(.off, .allowed, 0) {} else { check(false, "Bluetooth aus") }; if case .problem = H(.unsupported, .notAsked, 0) {} else { check(false, "kein Bluetooth") }
+    check(BLELink.access(.notDetermined) == .notAsked && BLELink.access(.denied) == .denied && BLELink.access(.restricted) == .denied && BLELink.access(.allowedAlways) == .allowed && BLELink.state(.resetting) == .unclear && BLELink.state(.unknown) == .unclear && BLELink.state(.poweredOn) == .on, "Zustaende von macOS uebersetzt")
+    // Namen
+    for n in ["Rad", "Grünes Rad", "🚲 Rot", "abcdefghijkl", "Firefly", "ÄÖÜäöü", "a b", "DF U", "lum os", "50 %"] { check2(LampName.fault(n) == nil, "erlaubt: \(n)") }
+    for n in LampName.testBad + [""] { check2(LampName.fault(n) != nil, "verboten: \(n.debugDescription)") }; print("OK   Namen: 10 erlaubt, \(LampName.testBad.count + 1) verboten")
+    check(LampName.fault("Schönes Räder") == .tooLong(15) && LampName.fault("🚲🚲🚲🚲") == .tooLong(16) && LampName.fault("Mein LUMOS Licht") == .banned("lumos") && LampName.bytes("a\u{308}") == [0xC3, 0xA4], "Umlaute 2 Bytes, Emoji 4, zerlegte Zeichen zusammengesetzt")
+    func nam(_ b: [UInt8], _ n: Int? = nil) -> [UInt8] { Array("NAM1".utf8) + [UInt8(n ?? b.count), 12, 0, 0] + b + [UInt8](repeating: 0, count: 88 - b.count) }
+    check(LampName.parse(nam([])) == "Firefly" && LampName.parse(nam(Array("Grünes Rad".utf8))) == "Grünes Rad" && LampName.parse(nam([], 13)) == nil && LampName.parse(nam([0xC3])) == nil && LampName.parse(nam([65, 0, 66])) == nil && LampName.parse(Array(nam([]).dropLast())) == nil, "Ansicht 18 lesen, falsche Formate ablehnen")
+    check(LampName.shown("Firefly Setup") == "Firefly" && LampName.shown("Rad Setup") == "Rad Setup" && LampName.shown(nil) == nil && LampName.shown("a\nb") == "ab" && LampName.heard("Rad 50 %", percent: 50) == "Rad" && LampName.heard("Rad 50 % 40 %", percent: 40) == "Rad 50 %" && LampName.heard("Rad", percent: 50) == nil && LampName.heard("Rad 50 %", percent: 49) == nil, "Namen aus dem Funk")
+    // Auswahl
+    var c = Chooser(); c.hear("a", "Rad", -50, at: 0); check(c.auto(at: 1.4, not: nil) == nil && c.auto(at: 1.5, not: nil) == "a" && c.auto(at: 9, not: "a") == nil && c.mustChoose("a") && !c.mustChoose(nil), "eine Lampe: nach 1,5 s von selbst, die eben verlassene nicht")
+    c.hear("b", nil, -75, at: 1); c.hear("b", "Helm", -75, at: 1.2); check(c.auto(at: 5, not: nil) == nil && c.mustChoose(nil) && c.choices.map(\.name) == ["Rad", "Helm"] && c.choices.map(\.level) == [2, 1], "zwei Lampen: auswaehlen")
+    c.prune(at: 6.1); check(c.choices.map(\.id) == ["b"] && c.auto(at: 7, not: nil) == nil && c.mustChoose(nil), "nach 6 s ohne Signal weg, die andere wird nicht heimlich genommen"); c.prune(at: 7.2); check(c.choices.isEmpty && !c.several, "alle weg: von vorn")
+    var f = Chooser(), wechsel = 0, alt = 2; f.hear("a", nil, -64, at: 0); for i in 1..<200 { f.hear("a", nil, -65 + (i % 2 == 0 ? 3 : -3), at: Double(i) / 5); if f.choices[0].level != alt { wechsel += 1; alt = f.choices[0].level } }; check(wechsel == 0, "Signalstaerke flackert nicht"); f.hear("a", nil, 127, at: 40); check(f.choices[0].level == 2, "127 heisst nicht gemessen"); for i in 0..<30 { f.hear("a", nil, -95, at: 40 + Double(i) / 5) }; check(f.choices[0].level == 0, "weit weg: schwach")
+    // Drei Lampen, zwei davon heissen gleich. Der alte Zeitplan aus 1.15 liegt noch da.
+    let regel = PlanRule(on: true, calendar: "b", title: "Schule", before: 45, after: 90, freeDays: false); d.set(try! JSONEncoder().encode(regel), forKey: "plan")
+    let A = FakeLamp("AAAA-1111", "Rad", level: 10), B = FakeLamp("BBBB-2222", "Firefly Setup", 15, level: 20), C = FakeLamp("CCCC-3333", "Rad", level: 30)
+    let kal = FakeCalendar(); kal.allowed = true
+    // Geladene Modi und Messwerte duerfen nicht zur naechsten Lampe mitkommen; bei derselben Lampe bleiben geladene Modi stehen
+    let w = Lamp(); w.live = false; w.connected("W1"); w.incoming = .modes([Mode()], file: "x"); w.measured = Measured(mes1([850, 850, 850, 850, 850, 851]))
+    w.lost(); w.connected("W1"); check(w.incoming != nil && w.measured == nil, "dieselbe Lampe: geladene Modi bleiben, Messwerte neu"); w.lost(); w.connected("W2"); check(w.incoming == nil && w.measured == nil, "andere Lampe: geladene Modi sind weg")
+    let l = Lamp(); l.source = kal; l.live = false; l.store = d; let air = FakeAir(l, [A, B, C]); check(!l.rule.on && l.known.isEmpty, "vor dem Verbinden gehoert der Plan niemandem")
+    l.beginSearch(); l.found(A.id, name: A.name, rssi: -50, at: 0); l.tick(at: 1); check(l.phase == .searching, "noch sammeln"); l.found(A.id, name: A.name, rssi: -50, at: 1.4); l.tick(at: 1.6)
+    until("eine Lampe verbindet sich von selbst") { l.saved?.modes[0].level[0] == 10 && l.lampName == "Rad" }
+    until("Plan aufgefrischt") { A.sent.contains { $0[0] == 0x33 && $0[1] > 0 } }; warte(0.1)
+    check(l.rule == regel && l.savedRule == regel && l.plan != nil && !l.changed && d.string(forKey: "planLampe") == A.id && d.data(forKey: "plan." + A.id) != nil && d.data(forKey: "plan") != nil, "alter Zeitplan gehoert jetzt der ersten Lampe")
+    check(l.known.map(\.id) == [A.id] && l.known[0].name == "Rad" && l.known[0].firmware == 16 && l.known[0].battery == 60, "Lampe gemerkt")
+    // Andere Lampe
+    l.edited.modes[0].level[0] = 11; check(!l.canSwitch, "erst speichern, dann wechseln"); l.other(); check(l.phase == .ready, "Knopf bleibt aus"); l.discard()
+    l.other(); until("Andere Lampe: getrennt") { l.phase == .searching && A.sent.last == [0x30] }; check(l.goodbye.contains("„Rad“"), l.goodbye)
+    air.wishes = []; l.found(A.id, name: A.name, rssi: -50, at: 100); l.tick(at: 103); check(air.wishes.isEmpty && l.mustChoose, "die alte wird nicht von selbst wieder verbunden, steht aber da"); if let p = pictures { snapshot(l, p + "/lampen_noch_da.png") }
+    l.found(B.id, name: B.name, rssi: -70, at: 103); l.found(C.id, name: C.name, rssi: -85, at: 103); l.tick(at: 105); check(air.wishes.isEmpty && l.choices.count == 3 && l.choices.map { l.title($0) } == ["Rad", "Firefly", "Rad"], "drei zur Auswahl")
+    check(l.details(l.choices[0]).contains("zuletzt verbunden: heute") && l.details(l.choices[0]).contains("60") && l.details(l.choices[0]).hasSuffix("1111") && l.details(l.choices[2]) == "neu, noch nie verbunden · Kennung 3333" && l.details(l.choices[1]) == "neu, noch nie verbunden", "gleiche Namen sind zu unterscheiden")
+    func bilder(_ x: Lamp, _ n: String, h: CGFloat = 860) { guard let p = pictures else { return }; for s in Lang.all.map(\.0) { Lang.choice = s; x.objectWillChange.send(); snapshot(x, p + "/\(n)_\(s).png", height: h) }; Lang.choice = "de"; snapshot(x, p + "/\(n)_dunkel.png", dark: true, height: h); snapshot(x, p + "/\(n)_schmal.png", width: 760, height: 600) }
+    bilder(l, "lampen_auswahl")
+    l.connect("gibtsnicht"); check(l.phase == .searching, "unbekannte Kennung: nichts"); l.connect(B.id); until("B verbunden") { l.saved?.modes[0].level[0] == 20 && l.status != nil }; warte(0.2)
+    check(l.lampID == B.id && !l.rule.on && !l.savedRule.on && l.edited == B.config && l.displayName == "Firefly" && !l.hasName && l.samples.count == 1 && B.sent.contains(Plan.clear), "B hat nichts von A: kein Kalender, eigene Einstellungen"); check(!B.sent.contains { $0[0] == 0x32 || $0[0] == 0x3B || $0 == [0x35, 18] }, "B hat nie den Plan von A bekommen, keine Befehle, die sie nicht kennt")
+    // Zeitplan von B getrennt speichern
+    l.listen = 2; l.rule.before = 30; l.save(); until("B gespeichert") { !l.saving && !l.changed }; func plan(_ x: FakeLamp) -> PlanRule? { d.data(forKey: "plan." + x.id).flatMap { try? JSONDecoder().decode(PlanRule.self, from: $0) } }
+    check(plan(B)?.before == 30 && plan(A) == regel && B.config == l.saved, "jede Lampe hat ihren eigenen Zeitplan")
+    // Abriss mit ungespeicherten Aenderungen, dann kommt eine andere, dann wieder dieselbe
+    l.edited.modes[0].level[0] = 25; l.rule.before = 15; l.ask = 0; l.log = [LogLine(id: 0, time: 1, text: "Lampe gestartet")]; let mein = l.edited; air.drop(); check(l.ask == nil && l.unsaved == ["Firefly"], "Abriss: Rueckfrage zu, Aenderungen gemerkt")
+    air.join(C); check(l.saved == nil && !l.changed && l.log.isEmpty && !l.rule.on && l.edited == Config(), "andere Lampe: sofort alles leer"); l.save(); l.showPreview(); check(!l.saving && !C.sent.contains { $0[0] == 0x10 }, "vor dem Lesen kein Speichern")
+    until("C gelesen") { l.saved == C.config }; warte(0.2); check(l.edited == C.config && !l.changed && l.unsaved == ["Firefly"] && C.config.modes[0].level[0] == 30, "C zeigt nur C"); check(!C.sent.contains { $0[0] == 0x32 || $0[0] == 3 }, "C hat nichts bekommen")
+    air.drop(); air.join(B); until("B wieder da") { l.message.hasPrefix("Wieder verbunden") }; check(l.edited == mein && l.rule.before == 15 && l.savedRule.before == 30 && l.changed && l.saved == B.config && l.samples.count >= 1, "Aenderungen von B sind wieder da")
+    air.drop(); check(l.edited == mein, "Abriss"); air.join(B); until("dieselbe Lampe sofort wieder") { l.message.hasPrefix("Wieder verbunden") }; check(l.edited == mein && l.changed, "Aenderungen bleiben wie bisher"); l.discard()
+    // Wechsel mitten im Speichern, mit verspaeteten Antworten
+    let vorher = A.config; for n in 1...7 {
+        A.config = vorher; air.drop(); air.join(A); until2("A gelesen") { l.saved == A.config }; warte(0.05); if l.changed { l.discard() }; l.edited.modes[0].level[0] = 77; A.sent = []; C.sent = []
+        l.save(); let e = Date() + 3; while A.sent.filter({ $0[0] == 0x10 || $0[0] == 0x11 }).count < n && l.saving && Date() < e { warte(0.001) }
+        air.drop(); air.join(C); l.got(4, A.config.bytes, from: A.id); l.got(3, A.status + [0x11, 1], from: A.id); l.written(ok: false, from: A.id); until2("C gelesen nach \(n) Stuecken") { l.saved == C.config }; warte(0.05); l.got(4, A.config.bytes, from: A.id); l.got(3, [1, 15, 9, 8, 0, 0, 9, 9, 0, 0, 0, 0, 0x11, 1], from: A.id); check2(l.status?.battery == 62, "fremder Status")      // noch spaeter
+        check2(l.saved == C.config && l.edited == C.config && !l.saving && !l.changed && !l.failed && C.config.modes[0].level[0] == 30 && !C.sent.contains { [0x10, 0x11, 0x32].contains($0[0]) }, "Wechsel nach \(n) Stuecken: gelesen \(l.saved == C.config), \(l.edited == C.config), speichert \(l.saving), geaendert \(l.changed), Fehler \(l.failed) \(l.message), C \(C.sent)")
+    }; print("OK   Wechsel mitten im Speichern an 7 Stellen: nichts landet auf der anderen Lampe")
+    air.drop(); l.got(4, A.config.bytes, from: C.id); l.got(3, A.status + [0, 0]); check(l.saved == C.config && l.status == nil, "ohne Verbindung wird nichts angenommen")
+    // Erlaubnis fuer den Kalender kommt erst, wenn schon eine andere Lampe da ist
+    kal.allowed = nil; A.sent = []; C.sent = []; air.join(A); air.drop(); air.join(C); warte(0.2); check(!C.sent.contains { $0[0] == 0x32 || ($0[0] == 0x33 && $0[1] > 0) }, "spaete Kalender-Erlaubnis schickt C nicht den Plan von A"); kal.allowed = true
+    // Gemerkt ueber den Neustart, Vergessen
+    let n = Lamp(); n.source = kal; n.live = false; n.store = d; let air2 = FakeAir(n, [A, B, C]); check(n.known.count == 3 && Set(n.known.map(\.id)) == [A.id, B.id, C.id] && !n.rule.on, "bekannte Lampen bleiben gemerkt"); bilder(n, "lampen_bekannt")
+    air2.join(A); check(n.rule == regel, "Zeitplan von A nach dem Neustart"); n.forgetLamp(A.id); check(n.known.count == 3, "die verbundene Lampe kann man nicht vergessen"); warte(0.1); n.edited.modes[0].level[0] = 1; air2.drop()
+    A.sent = []; n.forgetLamp(A.id); check(n.known.count == 2 && n.unsaved.isEmpty && n.lampID == nil && n.saved == nil && plan(A) == nil && plan(B) != nil && A.sent.isEmpty, "vergessen: nur in der App"); air2.join(A); warte(0.1); check(!n.rule.on && n.known.count == 3, "danach neu, der alte Plan wandert nicht noch einmal"); air2.drop()
+    d.set(Data([1, 2, 3]), forKey: "lampen"); let k = Lamp(); k.store = d; check(k.known.isEmpty, "kaputter Eintrag stoert nicht")
+    // Lampe trennt sich nicht von selbst
+    let s = Lamp(), airS = FakeAir(s, [A]); s.live = false; airS.stay = true; airS.join(A); until2("gelesen") { s.saved != nil }; warte(0.1); s.other(); warte(3.2); check(airS.cuts == 1 && s.phase == .searching, "Andere Lampe: trennt notfalls selbst")
+    // Umbenennen
+    func neu(_ fw: UInt8 = 16, _ set: (FakeLamp) -> Void = { _ in }) -> (Lamp, FakeLamp, FakeAir) { let x = FakeLamp("DDDD-4444", "Firefly", fw, level: 40), l = Lamp(), a = FakeAir(l, [x]); set(x); l.live = false; a.join(x); until2("bereit") { l.saved != nil && l.status != nil }; warte(0.15); l.selected = 11; return (l, x, a) }
+    var halten: [FakeAir] = []; defer { halten = [] }
+    do { let (l, x, a) = neu(); halten.append(a); check(l.lampName == "Firefly" && l.nameText == "Firefly" && l.hasName && !l.canRename("Firefly"), "Name gelesen"); x.sent = []; for b in LampName.testBad + [""] { l.rename(b) }; warte(0.05); check(x.sent.isEmpty, "verbotene Namen gehen gar nicht erst raus")
+        l.nameText = "Grünes Rad"; l.rename(l.nameText); check(l.nameState == .saving && !l.canSwitch, "unterwegs"); until("umbenannt und nachgelesen") { l.nameState == .saved && l.lampName == "Grünes Rad" }; check(x.sent == [[0x3B] + Array("Grünes Rad".utf8), [0x35, 18]] && l.displayName == "Grünes Rad" && l.known[0].name == "Grünes Rad" && !l.failed, "Befehl 3B, dann Ansicht 18"); bilder(l, "name_ok")
+        l.nameText = "Räder vom Nachbar"; check(l.nameState == .idle && !l.canRename(l.nameText), "zu lang"); bilder(l, "name_lang"); l.nameText = "Lumos"; bilder(l, "name_verboten"); x.sent = []; l.rename("Firefly"); until("zurueck zu Firefly") { l.nameState == .saved && l.lampName == "Firefly" }; check(x.sent[0] == [0x3B] && l.nameText == "Firefly", "ohne Bytes")
+        l.nameText = "Rad"; l.rename("Rad"); until2("Rad") { l.nameState == .saved }; l.selected = 10; l.edited.trigger = 1; bilder(l, "name_uhr"); l.discard(); l.selected = 11; l.forget(); until("Hinweis nennt den Namen") { l.message.contains("„Rad“") }; l.pair(); air.drop(); a.drop(); check(l.displayName == "Rad" && l.pairing, "Koppeln nennt den Namen"); bilder(l, "name_koppeln") }
+    func fehler(_ was: String, _ set: (FakeLamp) -> Void, sek: Double = 0.2, _ f: (Lamp, FakeLamp, FakeAir) -> Void = { _, _, _ in }) { let (l, x, a) = neu(); halten.append(a); set(x); l.nameText = "Rad"; l.rename("Rad"); f(l, x, a); warte(sek); if case .failed(let t) = l.nameState { print("OK  ", was + ":", t) } else { check(false, was + ": \(l.nameState)") }; check2(l.nameText == "Rad" && l.displayName != "Rad", was + ": Feld bleibt, Name nicht behauptet"); if was == "abgelehnt" { bilder(l, "name_fehler") } }
+    fehler("abgelehnt", { $0.refuse = [0x3B] }); fehler("heisst danach anders", { $0.lies = "Helm" }); fehler("Nachlesen abgelehnt", { $0.views = [18] }); fehler("Nachlesen unlesbar", { $0.junk = true }); fehler("keine Antwort", { $0.silent = [0x3B] }, sek: 5.3); fehler("keine Antwort beim Nachlesen", { $0.silent = [0x35] }, sek: 5.3)
+    fehler("Abriss", { _ in }) { _, _, a in a.drop() }; fehler("Schreiben misslungen", { $0.silent = [0x3B] }) { l, x, _ in l.written(ok: false, from: x.id) }
+    do { let (l, x, a) = neu(); halten.append(a); l.nameText = "Rad"; l.rename("Rad"); a.drop(); let y = FakeLamp("EEEE-5555", "Helm", level: 5); a.join(y); warte(0.2); check(l.lampName == "Helm" && l.nameText == "Helm" && l.nameState == .idle && !y.sent.contains { $0[0] == 0x3B }, "Wechsel mitten im Umbenennen: die andere behaelt ihren Namen"); _ = x }
+    for fw in 8...15 { let (l, x, a) = neu(UInt8(fw)); halten.append(a); l.rename("Rad"); warte(0.03); check2(!l.hasName && !l.nameMissing && !x.sent.contains { $0[0] == 0x3B || $0 == [0x35, 18] } && !l.failed && l.displayName == "Firefly", "Firmware \(fw)"); if fw == 15 { bilder(l, "name_alt") } }; print("OK   Firmware 8 bis 15: kein Umbenennen, keine neuen Befehle")
+    do { let (l, _, a) = neu(16) { $0.views = [18] }; halten.append(a); check(l.nameMissing && !l.hasName && !l.failed, "fruehe Firmware 1.16: Hinweis statt Fehler") }
+    // Akku-Signal ohne Verbindung
+    let h = Lamp(), t0 = Date(); h.hear(Heard(percent: 50, charging: false), name: nil, from: "x", at: t0); check(h.heardLamps.map(\.name) == [nil], "ohne Namen: nichts behaupten"); h.hear(Heard(percent: 50, charging: false), name: "Rad", from: "x", at: t0 + 1); h.hear(Heard(percent: 80, charging: true), name: "Helm", from: "y", at: t0 + 1); h.hear(Heard(percent: 45, charging: false), name: nil, from: "x", at: t0 + 2)
+    check(h.heardLamps == [HeardLamp(id: "x", name: "Rad", state: Heard(percent: 45, charging: false)), HeardLamp(id: "y", name: "Helm", state: Heard(percent: 80, charging: true))], "zwei Lampen getrennt, Name bleibt"); bilder(h, "lampen_akku")
+    h.hear(Heard(percent: 45, charging: true), name: "Rad", from: "z", at: t0 + 3); check(h.heardLamps.count == 3, "gleicher Name von woanders: vielleicht eine zweite Lampe"); h.hear(Heard(percent: 45, charging: true), name: "Rad", from: "z", at: t0 + 11); check(h.heardLamps.map(\.id) == ["y", "z"], "alter Eintrag still: vom Licht aufs Ladepad gelegt")
+    let e = Lamp(); e.phase = .askBluetooth; bilder(e, "erlaubnis_offen"); e.phase = .noBluetooth; bilder(e, "erlaubnis_nein")
+    if pictures == nil { for p in [Lamp.Phase.askBluetooth, .noBluetooth] { e.phase = p; snapshot(e, NSTemporaryDirectory() + "lampen.png") }; snapshot(n, NSTemporaryDirectory() + "lampen.png") }; _ = Lamp.forgetText; for w in ["Vergessen", "Vergessen …", "„{0}“ in der App vergessen?"] { _ = tr(w) }
+    check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)"); print("ALLE OK")
+}
+func until2(_ what: String, _ ok: () -> Bool) { let e = Date() + 5; while !ok() && Date() < e { RunLoop.main.run(until: Date().addingTimeInterval(0.002)) }; check2(ok(), what) }
 /// Hinweis zum iPhone auf der Akku-Seite: erst ab Firmware 12, ohne Simulator
 func testPhone(_ pictures: String?) {
     for f in 8...15 { for t in 0...1 {
@@ -592,6 +817,25 @@ func test(_ a: [String], pictures: String?, part: Int = 0) {
         }
         lamp.watchRadio(false)
     }
+    if lamp.hasName {                                 // Umbenennen mit der echten Firmware: Umlaut, Emoji, 12 Bytes, alles Verbotene, zurueck
+        lamp.selected = 11; until("Name gelesen") { lamp.lampName == "Firefly" && lamp.nameText == "Firefly" }
+        for n in ["Rad", "Grünes Rad", "🚲 Rot", "abcdefghijkl", "Firefly 2"] { check2(LampName.fault(n) == nil, "erlaubt: \(n)"); lamp.rename(n); until("heisst jetzt \(n)") { lamp.nameState == .saved && lamp.lampName == n && lamp.displayName == n } }
+        if let p = pictures { snapshot(lamp, p + "/21_name.png") }; inAll(lamp, "name", pictures)
+        func roh(_ b: [UInt8]) -> Bool? { lamp.status?.lastCmd = 0; link(lamp, [0x3B] + b); let e = Date() + 3; while lamp.status?.lastCmd != 0x3B && Date() < e { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }; return lamp.status?.lastCmd == 0x3B ? lamp.status?.lastOK : nil }
+        for n in LampName.testBad + ["Rad"] { let a = LampName.fault(n) == nil, b = roh(LampName.bytes(n)); check2(a == b, "Regeln verschieden bei \(n.debugDescription): App \(a), Lampe \(String(describing: b))") }
+        print("OK   App und Lampe lehnen dieselben \(LampName.testBad.count) Namen ab")
+        lamp.ask(18); until("Lampe nennt den Namen von eben") { lamp.lampName == "Rad" }
+        until("Name dauerhaft im Flash") { lamp.status?.stored == true }
+        lamp.finish(); until("getrennt") { lamp.phase == .searching }; sim.put("J 5"); sim.put("M"); until("nach neuem Verbinden heisst sie noch so") { lamp.phase == .ready && lamp.lampName == "Rad" && lamp.saved != nil }
+        lamp.rename("Firefly"); until("wieder Firefly") { lamp.nameState == .saved && lamp.lampName == "Firefly" }; check(!lamp.failed && !lamp.changed, "sonst nichts veraendert")
+    } else if (lamp.status?.firmware ?? 0) >= 16 { check(false, "Firmware 1.16 kennt Ansicht 18") }
+    if lamp.hasMeasured {                             // Ansicht 19: was die Lampe wirklich misst
+        lamp.debug = true; lamp.selected = 12; until("Ansicht 19 gelesen", 15) { lamp.measured != nil }; let m = lamp.measured!, s = m.single
+        check(s.allSatisfy { $0 > 0 } && (s.reduce(0, +) + 2) / 4 == m.raw && m.age <= 11, "Mittelwert \(m.raw) aus \(s), vor \(m.age) s")
+        lamp.measured = nil; lamp.measuredAsked = .distantPast; sim.put("U 815"); sim.put("J 400"); for _ in 0..<8 { sim.put("J 11") }
+        until("Ruhewert folgt der Spannung", 15) { if let m = lamp.measured, m.rest.map({ abs($0 - 815) <= 6 }) != true { lamp.measuredAsked = .distantPast }; return lamp.measured?.raw == 815 && lamp.measured?.rest.map { abs($0 - 815) <= 6 } == true }
+        check(lamp.measured!.latest.first == 815 && !lamp.failed && lamp.samples.last?.rest == lamp.measured!.rest, "Ruhewert \(lamp.measured!.rest!), letzte \(lamp.measured!.latest)"); if let p = pictures { snapshot(lamp, p + "/21_messwerte.png", height: 1500) }; inAll(lamp, "messwerte", pictures); lamp.debug = false
+    }
     if lamp.hasPair {
         sim.events = []; lamp.pair(); until("iPhone koppeln: Lampe trennt, App zeigt die Schritte") { sim.events == ["D"] && lamp.phase == .searching && lamp.pairing && lamp.goodbye.isEmpty }
         inAll(lamp, "koppeln", pictures); sim.put("J 185"); sim.put("M"); until("danach wieder verbunden") { lamp.phase == .ready && !lamp.pairing && lamp.status != nil && lamp.saved != nil }
@@ -638,10 +882,12 @@ struct Icon: View {
             case "--test-sprachen": testLang()
             case "--test-durchsage": _ = NSApplication.shared; testHeard(a.count > 1 ? a[1] : nil)
             case "--test-roh": _ = NSApplication.shared; testRaw(a.count > 1 ? a[1] : nil)
+            case "--test-teilen": _ = NSApplication.shared; testShare(a.count > 1 ? a[1] : nil)
             case "--test-kurve": _ = NSApplication.shared; testCurve(a.count > 1 ? a[1] : nil)
             case "--test-version": _ = NSApplication.shared; testVersion(a.count > 1 ? a[1] : nil)
             case "--test-verbrauch": _ = NSApplication.shared; testUse(a.count > 1 ? a[1] : nil)
             case "--test-signale": _ = NSApplication.shared; testSignals(a.count > 1 ? a[1] : nil)
+            case "--test-lampen": _ = NSApplication.shared; testLamps(a.count > 1 ? a[1] : nil)
             case "--test-iphone": _ = NSApplication.shared; testPhone(a.count > 1 ? a[1] : nil)
             case "--test-fahrten": _ = NSApplication.shared; testRides(a.count > 1 ? a[1] : nil)
             case "--test-plan": testPlan(); testBattery()

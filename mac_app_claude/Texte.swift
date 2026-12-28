@@ -13,7 +13,7 @@ enum Lang {
     static var locale: Locale { Locale(identifier: ["de": "de_DE", "fr": "fr_FR", "es": "es_ES", "it": "it_IT"][current] ?? "en_GB") }
     static var dayFormat: String { current == "de" ? "EEE d.M." : current == "en" ? "EEE d MMM" : "EEE d/M" }
     /// Bloecke aus fuenf Zeilen: de, en, fr, es, it
-    static let blocks: [[String]] = table.components(separatedBy: "\n\n").map { $0.split(separator: "\n").map { $0.replacingOccurrences(of: "\\n", with: "\n") } }
+    static let blocks: [[String]] = [table, textsLamps, textsShare].filter { !$0.isEmpty }.joined(separator: "\n\n").components(separatedBy: "\n\n").map { $0.split(separator: "\n").map { $0.replacingOccurrences(of: "\\n", with: "\n") } }
     static let map: [String: [String]] = Dictionary(blocks.filter { $0.count == 5 }.map { ($0[0], $0) }, uniquingKeysWith: { a, _ in a })
 }
 func tr(_ de: String, _ values: Any...) -> String {

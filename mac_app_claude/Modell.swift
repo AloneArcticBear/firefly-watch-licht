@@ -1,4 +1,4 @@
-//#claude  Firefly einstellen: Datenformat und Ablauf (passt zu custom_fw_claude/firefly_v15/main.c)
+//#claude  Firefly einstellen: Datenformat und Ablauf (passt zu custom_fw_claude/firefly_v16/main.c)
 import Foundation
 import Combine
 
@@ -187,10 +187,13 @@ struct Heard: Equatable { let percent: Int, charging: Bool }
 protocol Link: AnyObject {
     func write(_ d: [UInt8])
     func read(_ what: Int)            // 4 Einstellungen, 5 Protokoll
+    func connect(_ id: String)        // diese gefundene Lampe verbinden
+    func disconnect()
 }
+extension Link { func connect(_ id: String) {}; func disconnect() {} }
 
 final class Lamp: ObservableObject {
-    enum Phase: Equatable { case problem(String), searching, connecting, ready }
+    enum Phase: Equatable { case problem(String), askBluetooth, noBluetooth, searching, connecting, ready }
     @Published var phase = Phase.searching
     /// Die Lampe meldet sich jede Sekunde. Neu gezeichnet wird nur, wenn man etwas davon sieht, sonst alle 10 s (Angaben wie "vor 3 Minuten")
     var status: Status? { willSet {
@@ -208,12 +211,126 @@ final class Lamp: ObservableObject {
     @Published var pairing = false                  // zeigt nach dem Knopf die Schritte am iPhone
     @Published private(set) var oldFirmware = false
     @Published var language = Lang.choice { didSet { Lang.choice = language; store?.set(language, forKey: "sprache"); if !failed { message = "" } } }
-    @Published private(set) var heard: Heard?
-    private var heardAt = Date.distantPast
-    func hear(_ h: Heard) {
-        heardAt = Date(); if heard != h { heard = h }
+    /// Akku-Signale ohne Verbindung, je Absender eins. Zu welcher Lampe sie gehoeren, sagt nur der Name.
+    @Published private(set) var heardLamps: [HeardLamp] = []
+    private var heardAt: [String: Date] = [:]
+    var heard: Heard? { heardLamps.max { heardAt[$0.id] ?? .distantPast < heardAt[$1.id] ?? .distantPast }?.state }
+    func hear(_ h: Heard, name: String? = nil, from: String = "", at now: Date = Date()) {
+        heardAt[from] = now
+        var l = heardLamps
+        if let i = l.firstIndex(where: { $0.id == from }) { l[i].state = h; if let n = name { l[i].name = n } } else { l.append(HeardLamp(id: from, name: name, state: h)) }
+        // Vom Licht aufs Ladepad wechselt die Lampe ihre Adresse: derselbe Name von woanders ersetzt den Eintrag, sobald der alte still ist
+        if let n = l.first(where: { $0.id == from })?.name { l.removeAll { $0.id != from && $0.name == n && now.timeIntervalSince(heardAt[$0.id] ?? .distantPast) > 8 } }
+        if l != heardLamps { heardLamps = l }
         let wait = h.charging ? 60.0 : 20              // ist das Licht aus, soll "Licht an" bald verschwinden
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in if let self, Date().timeIntervalSince(self.heardAt) >= wait - 1 { self.heard = nil } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, let t = self.heardAt[from], Date().timeIntervalSince(t) >= wait - 1 else { return }
+            self.heardAt[from] = nil; self.heardLamps.removeAll { $0.id == from }
+        }
+    }
+
+    // Mehrere Lampen (Lampen.swift). Verbunden ist immer nur eine; alles, was zu ihr gehoert, wird beim Wechsel getauscht.
+    private(set) var lampID: String?                                      // zuletzt verbundene Lampe, bleibt nach einem Abriss stehen
+    private var session = 0                                               // zaehlt Verbindungen: Antworten auf alte Fragen erkennen
+    @Published private(set) var known: [KnownLamp] = [] { didSet { if known != oldValue { store?.set(try? JSONEncoder().encode(known), forKey: "lampen") } } }
+    @Published var forgetting: KnownLamp?                                 // offene Rueckfrage "Vergessen?"
+    @Published private(set) var choices: [Chooser.Choice] = []
+    @Published private(set) var mustChoose = false
+    private var chooser = Chooser(), left: String?                        // left = mit "Andere Lampe" verlassen, nicht von selbst wieder verbinden
+    private struct Draft { let edited: Config, saved: Config, rule: PlanRule }
+    private struct Kept { let draft: Draft?, samples: [RawSample] }
+    private var kept: [String: Kept] = [:]                                // was zu den anderen Lampen gehoert, solange die App laeuft
+    private static func now() -> Double { ProcessInfo.processInfo.systemUptime }
+
+    func beginSearch() { chooser.reset(); showChoices(); phase = .searching }
+    private func showChoices() {
+        if choices != chooser.choices { choices = chooser.choices }
+        if mustChoose != chooser.mustChoose(left) { mustChoose.toggle() }
+    }
+    /// Eine Lampe im Einstell-Modus ist zu hoeren
+    func found(_ id: String, name: String?, rssi: Int, at t: Double = Lamp.now()) {
+        guard phase == .searching else { return }
+        chooser.hear(id, LampName.shown(name), rssi, at: t); showChoices()
+    }
+    /// Etwa zweimal pro Sekunde beim Suchen
+    func tick(at t: Double = Lamp.now()) {
+        guard phase == .searching else { return }
+        chooser.prune(at: t); showChoices()
+        if let id = chooser.auto(at: t, not: left) { connect(id) }
+    }
+    func connect(_ id: String) {
+        guard phase == .searching, choices.contains(where: { $0.id == id }) else { return }
+        phase = .connecting; link?.connect(id)
+    }
+    var canSwitch: Bool { phase == .ready && !saving && !changed && nameState != .saving }
+    /// Einstell-Modus dieser Lampe beenden und eine andere suchen
+    func other() {
+        guard canSwitch else { return }
+        left = lampID; goodbye = tr("„{0}“ ist wieder frei. Jetzt die andere Lampe:", displayName); send([0x30])
+        let s = session
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if let self, self.session == s, self.phase == .ready { self.link?.disconnect() } }
+    }
+    private func remember(_ f: (inout KnownLamp) -> Void) {
+        guard let id = lampID else { return }
+        var k = known(id) ?? KnownLamp(id: id); f(&k)
+        if k != known(id) { known = ([k] + known.filter { $0.id != id }).sorted { $0.seen > $1.seen } }
+    }
+    /// Nur in der App vergessen, die Lampe merkt davon nichts
+    func forgetLamp(_ id: String) {
+        guard !(id == lampID && phase == .ready) else { return }
+        known.removeAll { $0.id == id }; kept[id] = nil; store?.removeObject(forKey: "plan." + id)
+        if id == lampID { lampID = nil; clear(nil) }
+        if id == left { left = nil }
+    }
+    /// Zeitplan-Regel dieser Lampe. Bis 1.15 gab es nur eine fuer alle: sie gehoert der ersten Lampe, die sich verbindet.
+    private func storedRule(_ id: String) -> PlanRule {
+        guard let store else { return PlanRule() }
+        if store.data(forKey: "plan." + id) == nil, store.string(forKey: "planLampe") == nil, let d = store.data(forKey: "plan") {
+            store.set(d, forKey: "plan." + id); store.set(id, forKey: "planLampe")          // der alte Eintrag bleibt fuer aeltere App-Versionen stehen
+        }
+        return store.data(forKey: "plan." + id).flatMap { try? JSONDecoder().decode(PlanRule.self, from: $0) } ?? PlanRule()
+    }
+    /// Eine andere Lampe als zuletzt: nichts von der alten darf uebrig bleiben
+    private func change(to id: String) {
+        if let old = lampID { kept[old] = Kept(draft: changed ? saved.map { Draft(edited: edited, saved: $0, rule: rule) } : nil, samples: samples) }
+        lampID = id; clear(kept.removeValue(forKey: id))
+    }
+    private func clear(_ k: Kept?) {
+        queue = []; current = nil; waitStatus = false; stamp += 1; loaded = false; verify = nil; saving = false; shown = nil; status = nil; oldFirmware = false
+        log = []; hover = nil; ask = nil; incoming = nil; measured = nil; samples = k?.samples ?? []; selected = 0
+        lampName = nil; nameText = ""; nameState = .idle; wanted = nil
+        saved = nil; edited = k?.draft?.edited ?? Config(); saved = k?.draft?.saved
+        savedRule = lampID.map(storedRule) ?? PlanRule(); sentRule = savedRule; rule = k?.draft?.rule ?? savedRule
+        readCalendar()
+    }
+    /// Lampen mit Aenderungen, die noch nicht gespeichert sind
+    var unsaved: [String] {
+        (changed ? [displayName] : []) + kept.filter { $0.value.draft != nil }.map { known($0.key)?.name ?? LampName.standard }.sorted()
+    }
+
+    // Name (ab Firmware 1.16)
+    enum NameState: Equatable { case idle, saving, saved, failed(String) }
+    @Published private(set) var lampName: String?                         // von der Lampe gelesen
+    @Published var nameText = "" { didSet { if nameText != oldValue && nameState != .saving && nameState != .idle { nameState = .idle } } }
+    @Published private(set) var nameState = NameState.idle
+    @Published private(set) var nameMissing = false                       // fruehe Firmware 1.16 ohne Namen
+    private var wanted: String?, nameAsked = false
+    var displayName: String { lampName ?? lampID.flatMap { known($0)?.name } ?? LampName.standard }
+    var hasName: Bool { (status?.firmware ?? 0) >= LampName.minFirmware && !nameMissing }
+    func canRename(_ t: String) -> Bool { phase == .ready && hasName && !saving && nameState != .saving && LampName.fault(t) == nil && t != lampName }
+    func rename(_ t: String) {
+        guard canRename(t) else { return }
+        let name = t.precomposedStringWithCanonicalMapping
+        wanted = name; nameState = .saving
+        queue.removeAll { $0 == [0x35, 18] }
+        send(LampName.command(name)); send([0x35, 18])                     // danach nachsehen, was die Lampe daraus gemacht hat
+    }
+    private func nameFailed(_ t: String) { wanted = nil; nameState = .failed(t) }
+    private func gotName(_ n: String) {
+        let old = lampName, w = wanted
+        wanted = nil; lampName = n; nameMissing = false; remember { $0.name = n }
+        if nameText.isEmpty || nameText == old || w == n { nameText = n }
+        if let w { if w == n { nameState = .saved } else { nameFailed(tr("Das hat nicht geklappt. Die Lampe heißt „{0}“.", n)) } }
     }
     /// App und Firmware haben dieselbe Version: Firmware 15 heisst 1.15, aeltere behalten ihre Nummer
     static func firmwareName(_ n: Int) -> String { n >= 15 ? "1.\(n)" : "\(n)" }
@@ -234,10 +351,14 @@ final class Lamp: ObservableObject {
     var store: UserDefaults? { didSet {
         if let l = store?.string(forKey: "sprache"), l != language { language = l }
         debug = store?.bool(forKey: "debug") ?? false
-        if let d = store?.data(forKey: "plan"), let r = try? JSONDecoder().decode(PlanRule.self, from: d) { savedRule = r; rule = r }
+        if let d = store?.data(forKey: "lampen"), let k = try? JSONDecoder().decode([KnownLamp].self, from: d) { known = k }       // der Zeitplan kommt erst beim Verbinden, er gehoert zur Lampe
     } }
     @Published var debug = false { didSet { if debug != oldValue { store?.set(debug, forKey: "debug") } } }      // zeigt rohe Messwerte auf der Seite Akku
     @Published var samples: [RawSample] = []                              // aeltester zuerst
+    @Published var measured: Measured?                                    // Ansicht 19 (Messwerte.swift)
+    var measuredAsked = Date.distantPast
+    @Published var incoming: Incoming?                                    // geladene Modi, noch nicht uebernommen (Teilen.swift)
+    var idle: Bool { phase == .ready && !saving && current == nil && queue.isEmpty }
     private var sentRule = PlanRule(), greeted = false, moving = false
     @Published private(set) var usage: Usage?
     @Published private(set) var history: [BatteryHistory.Point] = []      // neuester zuerst
@@ -316,13 +437,14 @@ final class Lamp: ObservableObject {
         let s = localSeconds(Date(), Lamp.german)
         send([0x31] + (0..<4).map { UInt8(s >> (8 * $0) & 255) })
         guard rule == savedRule else { return }                            // eigene Aenderung erst beim Speichern
-        if rule.on, source?.allowed == nil { source?.request { [weak self] in self?.sendPlan() } } else { sendPlan() }
+        let n = session                                                    // bis zur Antwort kann schon eine andere Lampe verbunden sein
+        if rule.on, source?.allowed == nil { source?.request { [weak self] in if let self, self.session == n, self.rule == self.savedRule { self.sendPlan() } } } else { sendPlan() }
         if rule.on && plan == nil && source?.allowed != nil { say(tr("Der Kalender ist nicht lesbar. Sieh unter „Allgemein“ nach."), bad: true) }
     }
     func say(_ t: String, bad: Bool = false) { message = t; failed = bad }
 
     func showPreview() {
-        guard phase == .ready, selected < 5 else { return }
+        guard phase == .ready, loaded, selected < 5 else { return }
         queue.removeAll { $0[0] == 3 }                 // nur der neueste Stand zaehlt
         send([3] + edited.modes[selected].bytes)
     }
@@ -332,7 +454,7 @@ final class Lamp: ObservableObject {
         return (0..<5).map { m.now($0, Int(t * 32)) }
     }
     func save() {
-        guard phase == .ready, !saving, !rule.on || plan != nil else { return }
+        guard phase == .ready, saved != nil, !saving, !rule.on || plan != nil else { return }
         saving = true; verify = edited; say(tr("Speichere …"))
         sendPlan()
         edited.packets.forEach(send)
@@ -359,7 +481,7 @@ final class Lamp: ObservableObject {
     private func pump() {
         guard current == nil, !queue.isEmpty else { return }
         let d = queue.removeFirst()
-        current = d; taken = false; waitStatus = [0x11, 0x12, 0x21, 0x33, 0x35, 0x38, 0x39, 0x3A].contains(d[0]); stamp += 1
+        current = d; taken = false; waitStatus = [0x11, 0x12, 0x21, 0x33, 0x35, 0x38, 0x39, 0x3A, 0x3B].contains(d[0]); stamp += 1
         let s = stamp
         link?.write(d)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
@@ -368,39 +490,57 @@ final class Lamp: ObservableObject {
         }
     }
     private func next() { current = nil; waitStatus = false; pump() }
-    private func fail(_ t: String) { saving = false; verify = nil; radioWish = nil; say(t, bad: true) }
+    private func fail(_ t: String) { saving = false; verify = nil; radioWish = nil; if wanted != nil { nameFailed(t) }; say(t, bad: true) }
 
     // Rueckmeldungen der Verbindung
-    func connected() { phase = .ready; goodbye = ""; pairing = false; say(""); clock.reset(); shown = nil; greeted = false; usage = nil; history = []; rides = []; modeStats = []; modeRuns = []; radio = nil; radioWish = nil; radioMissing = false; radioAsked = false; groupText = ""; drag = nil; battery.reset(); link?.read(4); link?.read(5) }
-    func lost() {
-        queue = []; current = nil; waitStatus = false; stamp += 1; status = nil; drag = nil; loaded = false; oldFirmware = false
-        if saving { fail(tr("Verbindung beim Speichern verloren. Bitte noch einmal speichern.")) }
-        phase = .searching
+    /// id = Kennung der Lampe; ohne (Simulator) bleibt es dieselbe
+    func connected(_ id: String? = nil, name: String? = nil) {
+        session += 1
+        if let id, id != lampID { change(to: id) }
+        left = nil; chooser.reset(); showChoices(); nameAsked = false; nameMissing = false
+        fresh()
+        if id != nil { remember { $0.seen = Date(); if let n = LampName.shown(name) { $0.name = n } } }
     }
-    func written(ok: Bool) {
-        guard current != nil else { return }
+    private func fresh() { phase = .ready; goodbye = ""; pairing = false; say(""); clock.reset(); shown = nil; greeted = false; usage = nil; history = []; rides = []; modeStats = []; modeRuns = []; radio = nil; radioWish = nil; radioMissing = false; radioAsked = false; groupText = ""; measured = nil; measuredAsked = .distantPast; drag = nil; battery.reset(); link?.read(4); link?.read(5) }
+    func lost() {
+        session += 1; if phase == .ready { remember { $0.seen = Date() } }
+        queue = []; current = nil; waitStatus = false; stamp += 1; status = nil; drag = nil; loaded = false; oldFirmware = false; ask = nil
+        if wanted != nil { nameFailed(tr("Verbindung beim Umbenennen verloren. Verbinde die Lampe wieder und sieh nach, wie sie heißt.")) }
+        if saving { fail(tr("Verbindung beim Speichern verloren. Bitte noch einmal speichern.")) }
+        beginSearch()
+    }
+    /// Kommt das noch von der Lampe, die jetzt verbunden ist? Ohne Absender (Simulator) ja.
+    private func mine(_ from: String?) -> Bool { phase == .ready && (from == nil || from == lampID) }
+    func written(ok: Bool, from: String? = nil) {
+        guard mine(from), current != nil else { return }
         if ok, let c = current, c[0] == 3 { shown = Mode(Array(c[1...])) }
         if !ok { queue = []; next(); fail(tr("Die Lampe hat den Befehl nicht bekommen.")); return }
         taken = true                                   // erst jetzt gehoert ein Status zu diesem Befehl
         if !waitStatus { next() }
     }
-    func got(_ what: Int, _ d: [UInt8]) {
+    func got(_ what: Int, _ d: [UInt8], from: String? = nil) {
+        guard mine(from) else { return }
         switch what {
         case 3:
             guard let s = Status(d) else { return }
-            if s.firmware < 8 { oldFirmware = true } else if !greeted { greet(); readUsage(); if s.firmware >= 15 { ask(10) } }
+            if s.firmware < 8 { oldFirmware = true } else if !greeted { greet(); readUsage(); if s.firmware >= 15 { ask(10) }; if s.firmware >= LampName.minFirmware { ask(18) } }
             if s.preview && status?.preview != true { clock.reset() }
             if let n = s.step { clock.add(n, at: Date().timeIntervalSinceReferenceDate) }
             battery.add(s.battery, plugged: s.charging, at: Date().timeIntervalSinceReferenceDate)
-            status = s; record(s)
+            status = s; record(s); remember { $0.firmware = s.firmware; if let p = battery.percent { $0.battery = p } }
             if waitStatus, taken, let c = current, s.lastCmd == Int(c[0]) {
                 if c == [0x35, 17] && !s.lastOK { radioMissing = true; radio = nil; radioWish = nil; next(); return }     // kein Fehler: diese Firmware kennt es nur noch nicht
-                if !s.lastOK { queue = [] } else if c[0] == 0x35 { radioAsked = c[1] == 17; link?.read(5) }      // vor dem naechsten Befehl abholen
+                if c == [0x35, 18] && !s.lastOK {                          // Nachlesen geht nicht: nie behaupten, der Name waere gespeichert
+                    if wanted != nil { nameFailed(tr("Die Lampe verrät ihren Namen gerade nicht. Vielleicht heißt sie trotzdem schon neu.")) } else { nameMissing = true }
+                    next(); return
+                }
+                if c[0] == 0x3B && !s.lastOK { queue.removeAll { $0 == [0x35, 18] }; nameFailed(tr("Die Lampe hat den Namen abgelehnt. Sie heißt weiter „{0}“.", displayName)); next(); return }
+                if !s.lastOK { queue = [] } else if c[0] == 0x35 { radioAsked = c[1] == 17; nameAsked = c[1] == 18; link?.read(5) }      // vor dem naechsten Befehl abholen
                 next()
                 if !s.lastOK { fail(tr("Die Lampe hat das abgelehnt.")) }
-                else if [0x35, 0x38, 0x39, 0x3A].contains(c[0]) {}
-                else if c[0] == 0x33 { savedRule = sentRule; store?.set(try? JSONEncoder().encode(savedRule), forKey: "plan") }
-                else if c[0] == 0x21 { say(tr("Kopplungen gelöscht. Entferne „Firefly“ auch in den Bluetooth-Einstellungen vom iPhone.")) }
+                else if [0x35, 0x38, 0x39, 0x3A, 0x3B].contains(c[0]) {}
+                else if c[0] == 0x33 { savedRule = sentRule; if let id = lampID { store?.set(try? JSONEncoder().encode(savedRule), forKey: "plan." + id) } }
+                else if c[0] == 0x21 { say(tr("Kopplungen gelöscht. Entferne „{0}“ auch in den Bluetooth-Einstellungen vom iPhone.", displayName)) }
                 else { if c[0] == 0x12 { verify = nil; loaded = false; saved = nil }; link?.read(4) }
             }
         case 4:
@@ -422,7 +562,10 @@ final class Lamp: ObservableObject {
         case 5:
             if radioAsked && !Radio.isView(d) { radioMissing = true; radio = nil; radioWish = nil }
             radioAsked = false
-            if let r = Radio(d) { gotRadio(r) } else if let u = Usage(d) { usage = u } else if let h = BatteryHistory(d, now: Date()) { history = h.page == 0 ? h.points : history.filter { $0.id <= 84 } + h.points }
+            let name = LampName.parse(d)
+            if nameAsked && name == nil { if wanted != nil { nameFailed(tr("Die Lampe verrät ihren Namen gerade nicht. Vielleicht heißt sie trotzdem schon neu.")) } else { nameMissing = true } }
+            nameAsked = false
+            if let n = name { gotName(n) } else if let r = Radio(d) { gotRadio(r) } else if let m = Measured(d) { gotMeasured(m) } else if let u = Usage(d) { usage = u } else if let h = BatteryHistory(d, now: Date()) { history = h.page == 0 ? h.points : history.filter { $0.id <= 84 } + h.points }
             else if let r = Ride.parse(d) { rides = rides.filter { $0.id < r.page * Ride.perPage } + r.rides }
             else if let m = ModeStat.parse(d) { modeStats = m }
             else if let r = ModeRun.parse(d) { modeRuns = modeRuns.filter { $0.id < r.page * ModeRun.perPage } + r.runs }

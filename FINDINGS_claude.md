@@ -310,4 +310,14 @@ Taste P0.07 und led_step v2 funktionieren am Gerät.
 - **App:** Seiten "Verbrauch" und "Signale", Licht-Zeiten im Akku-Verlauf, Debug-Modus mit roher Akku-Spannung. Behoben: Die Kurve stieg ohne Laden an; das Fenster stockte einmal pro Sekunde.
 - **Auf der echten Lampe bestätigt (2026-12-28):** Licht, 5 s halten, Rad-Training auf der Uhr, Mac-App, Koppeln mit dem ESP32, Bremse, Blinker.
 - Stolperstein: Nach jedem Neubau fragt macOS neu nach Bluetooth. Solange das unbeantwortet ist, zeigt die App nur "Suche die Lampe".
-- Offen: Akku-Signal neben der Uhr, echte Lumos-Fernbedienung, Verbrauch beim Zuhören, Standby-Verbrauch, Akku-Reserve.
+- Nachtrag 2026-12-28: Akku-Signal während des Trainings bestätigt (nRF Connect zeigt Prozent). Das iPhone zeigt den Akku erst nach dem Training, die Uhr belegt die einzige Verbindung.
+- Offen: echte Lumos-Fernbedienung, Verbrauch beim Zuhören, Standby-Verbrauch, Akku-Reserve.
+
+## Version 1.16 (`firefly_v16/`, `Firefly_1.16.app`): Name, mehrere Lampen, Modi teilen
+- Zip SHA-256 309923b405a543dee634ddae8a21184453b01d9c3b4ab6d46bbfd621c1703348, CRC 0x21BF, 22708 Bytes, Statusbyte 16.
+- **Name:** Befehl 0x3B, höchstens 12 Bytes UTF-8, ohne Bytes wieder "Firefly". Gespeichert ab Versatz 1420 (Seite jetzt 1440 Bytes, davor alles wie in 1.15). Gesperrt sind "ffpvt", "dfu", "lumos" und "lmm", damit die Lumos-App die Lampe nicht für eine im Update-Modus hält. Klappt ein Name im Funk nicht, heißt sie so lange "Firefly".
+- **Ansicht 18:** Name. **Ansicht 19:** Messwerte (Mittelwert, vier Einzelmessungen, Ruhewert, letzte Ruhe-Messungen, Alter).
+- **Spannung:** Pin = Messwert x 1,2 V / 1024, Akku = Pin x 4. Der Faktor 4 ist hergeleitet (896 am vollen Akku auf dem Lader = 4,20 V), nicht nachgemessen.
+- **App:** Auswahl bei mehreren Lampen, Einstellungen je Lampe getrennt, Modi als Datei (JSON), Hinweis bei offener Bluetooth-Frage von macOS.
+- Ohne Namen verhält sich 1.16 im Zufalls-Vergleich Schritt für Schritt wie 1.15. 36 absichtlich eingebaute Fehler werden von den Tests alle gefunden.
+- **Läuft auf der echten Lampe** (Nutzer meldet am 2026-12-28). Die neuen Funktionen sind dort nicht einzeln abgefragt. Offen: zwei echte Lampen, Standby-Verbrauch, Akku-Reserve.

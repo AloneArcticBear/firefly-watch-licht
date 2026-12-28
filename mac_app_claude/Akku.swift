@@ -100,7 +100,7 @@ struct BatteryView: View {
                 Divider()
                 Text(tr("Akku auf dem iPhone")).font(.headline)
                 if lamp.hasPair {
-                    note(tr("Einmal koppeln: Steht „Firefly“ auf dem iPhone schon unter Einstellungen → Bluetooth? Tippe dort zuerst auf das (i) und dann auf „Dieses Gerät ignorieren“. Klicke danach hier auf den Knopf, dann zeigt dir die App die nächsten Schritte."))
+                    note(tr("Einmal koppeln: Steht „{0}“ auf dem iPhone schon unter Einstellungen → Bluetooth? Tippe dort zuerst auf das (i) und dann auf „Dieses Gerät ignorieren“. Klicke danach hier auf den Knopf, dann zeigt dir die App die nächsten Schritte.", lamp.displayName))
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
                         Button(tr("iPhone koppeln")) { lamp.pair() }.buttonStyle(.borderedProminent).disabled(!lamp.canPair)
                         if lamp.changed { note(tr("Speichere zuerst deine Änderungen.")) }
