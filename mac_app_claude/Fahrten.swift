@@ -18,12 +18,13 @@ struct Ride: Identifiable, Equatable {
             return Ride(id: p * perPage + k, day: known ? w(i) : nil, minute: known ? at & 0x7FF : 0, minutes: n, load: Double(w(i + 6)) / 10, watch: at & 0x800 != 0, dimmed: at & 0x1000 != 0)
         })
     }
-    /// Beginn in Ortszeit
-    var date: Date? {
-        guard let day else { return nil }
-        let c = Calendar(identifier: .gregorian)
-        return c.date(byAdding: .day, value: day, to: c.date(from: DateComponents(year: 2024, month: 1, day: 1))!).flatMap { c.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: $0) }
-    }
+    var date: Date? { lampDate(day, minute) }
+}
+/// Beginn in Ortszeit: Tag seit 1.1.2024 und Minute des Tages, wie die Lampe sie speichert
+func lampDate(_ day: Int?, _ minute: Int) -> Date? {
+    guard let day else { return nil }
+    let c = Calendar(identifier: .gregorian)
+    return c.date(byAdding: .day, value: day, to: c.date(from: DateComponents(year: 2024, month: 1, day: 1))!).flatMap { c.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: $0) }
 }
 
 extension Lamp {

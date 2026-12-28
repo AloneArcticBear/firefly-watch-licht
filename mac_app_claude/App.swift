@@ -61,9 +61,9 @@ func until(_ what: String, _ sec: Double = 8, _ ok: () -> Bool) {
     print(ok() ? "OK  " : "FEHLER", what)
     if !ok() { exit(1) }
 }
-func snapshot(_ lamp: Lamp, _ file: String, dark: Bool = false, height: CGFloat = 660, fill: (() -> Void)? = nil) {
-    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: height), styleMask: [.titled], backing: .buffered, defer: false)
-    let v = NSHostingView(rootView: MainView(lamp: lamp).frame(width: 820, height: height).background(Color(nsColor: .windowBackgroundColor)))
+func snapshot(_ lamp: Lamp, _ file: String, dark: Bool = false, width: CGFloat = 820, height: CGFloat = 660, fill: (() -> Void)? = nil) {
+    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
+    let v = NSHostingView(rootView: MainView(lamp: lamp).frame(width: width, height: height).background(Color(nsColor: .windowBackgroundColor)))
     w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); w.contentView = v; v.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date().addingTimeInterval(0.4))
     if let f = fill { RunLoop.main.run(until: Date().addingTimeInterval(1.5)); f(); RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
@@ -144,21 +144,277 @@ func inAll(_ lamp: Lamp, _ name: String, _ pictures: String?) {
 func testLang() {
     check(Lang.blocks.allSatisfy { $0.count == 5 && $0.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }, "\(Lang.blocks.count) Texte in 5 Sprachen")
     check(Lang.map.count == Lang.blocks.count, "kein Text doppelt")
-    for b in Lang.blocks { for t in b { for v in ["{0}", "{1}", "\n\n", "firefly_v14_dfu.zip"] { check2(t.contains(v) == b[0].contains(v), "Platzhalter \(v) in: \(t)") } } }
+    for b in Lang.blocks { for t in b { for v in ["{0}", "{1}", "\n\n", "Firefly-Firmware-{0}.zip"] { check2(t.contains(v) == b[0].contains(v), "Platzhalter \(v) in: \(t)") } } }
     var fest = Mode.channels + Mode.effects + LogLine.names.values; for g in Mode.presets { fest.append(g.0); fest += g.1.map(\.0) }
     for t in fest { _ = tr(t) }; check(Lang.missing.isEmpty, "Muster, Vorlagen, Ereignisse uebersetzt \(Lang.missing)")
     let l = Lamp(), d = UserDefaults(suiteName: "firefly.test")!; d.removePersistentDomain(forName: "firefly.test"); l.store = d; l.language = "fr"; check(tr("Fertig") == "Terminé" && tr("Modus {0}", 3) == "Mode 3", "umschalten")
     Lang.choice = ""; let n = Lamp(); n.store = d; check(n.language == "fr" && Lang.current == "fr", "Sprache bleibt gemerkt"); d.removePersistentDomain(forName: "firefly.test")
 }
-func testHeard() {
+func testHeard(_ pictures: String?) {
     let ok: [UInt8] = [0xFF, 0xFF, 0x46, 0x46, 0x4C, 0x59, 50, 1]
-    check(BLELink.charge(Data(ok)) == 50 && BLELink.charge(nil) == nil && BLELink.charge(Data(ok.dropLast())) == nil, "Lade-Durchsage lesen")
+    check(BLELink.charge(Data(ok)) == Heard(percent: 50, charging: true) && BLELink.charge(nil) == nil && BLELink.charge(Data(ok.dropLast())) == nil, "Lade-Durchsage lesen, wie sie Firmware 11 bis 14 senden")
+    for s in 0...255 { var b = ok; b[7] = UInt8(s); check2(BLELink.charge(Data(b)) == (s == 1 || s == 3 ? Heard(percent: 50, charging: true) : s == 2 ? Heard(percent: 50, charging: false) : nil), "Zustand \(s)") }; print("OK   Zustand: 1 und 3 laedt, 2 Licht an, alle anderen 253 abgelehnt")
     for i in [0, 1, 2, 5, 6, 7] { var b = ok; b[i] = 200; check(BLELink.charge(Data(b)) == nil, "falsches Byte \(i) abgelehnt") }
-    let l = Lamp(); l.hear(50); check(l.heard == 50 && l.phase != .ready, "Stand ohne Verbindung gemerkt")
+    let l = Lamp(); l.hear(Heard(percent: 50, charging: true)); check(l.heard?.percent == 50 && l.phase != .ready, "Stand ohne Verbindung gemerkt")
+    l.hear(Heard(percent: 45, charging: false)); check(l.heard == Heard(percent: 45, charging: false), "vom Ladepad genommen, Licht an")
+    if let p = pictures {
+        for x in Lang.all.map(\.0) { Lang.choice = x; snapshot(l, p + "/licht_an_\(x).png") }; Lang.choice = "de"; snapshot(l, p + "/licht_an_dunkel.png", dark: true)
+        l.hear(Heard(percent: 15, charging: false)); snapshot(l, p + "/licht_an_wenig.png"); l.hear(Heard(percent: 50, charging: true)); snapshot(l, p + "/laedt.png")
+    }
+    check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)")
+}
+/// App und Firmware haben dieselbe Version; der Hinweis kommt nur, wenn sie sich unterscheiden
+/// Akku-Kurve: ohne Lader darf sie nie steigen
+func testCurve(_ pictures: String?) {
+    func pts(_ v: [Int]) -> [BatteryHistory.Point] { v.enumerated().map { .init(id: $0, date: Date(timeIntervalSince1970: 1_798_449_000 - Double($0) * 3600), percent: abs($1), charging: $1 < 0) } }      // neuester zuerst, minus = am Lader
+    func run(_ v: [Int]) -> [Int] { BatteryHistory.settled(pts(v)).map { $0.charging ? -$0.percent : $0.percent } }
+    check(run([85, 85, 85, 79, -79, -98]) == [85, 85, 85, 85, -85, -98], "Knick nach dem Licht verschwindet")
+    check(run([60, 70, 80]) == [60, 70, 80] && run([90, -90, 40, 45]) == [90, -90, 40, 45], "Fahren und Laden bleiben, wie sie sind")
+    check(run([50, -55, 30, 20]) == [50, -55, 30, 30] && run([]) == [] && run([7]) == [7], "Laden trennt die Abschnitte")
+    var gut = true
+    for _ in 0..<2000 { let v = (0..<169).map { _ in Int.random(in: 1...100) * (Int.random(in: 0..<8) == 0 ? -1 : 1) }, r = run(v)
+        for i in 0..<168 where r[i] > 0 && r[i] > abs(r[i + 1]) { gut = false }
+        if zip(v, r).contains(where: { abs($1) < abs($0) || ($0 < 0) != ($1 < 0) }) { gut = false } }
+    check(gut, "Zufallswerte: steigt nur am Lader, nie unter den Messwert")
+    let t = Date(timeIntervalSince1970: 1_798_400_000)
+    func lr(_ i: Int, _ a: Double, _ m: Int, _ mode: Int? = 1) -> LightRun { LightRun(id: i, start: t + a * 3600, end: t + a * 3600 + Double(m) * 60, minutes: m, mode: mode, name: "x") }
+    let sicht = LightRun.visible([lr(0, 1, 60), lr(1, -1, 90), lr(2, -5, 60), lr(3, 167.99, 1), lr(4, 200, 9)], from: t, to: t + 168 * 3600)
+    check(sicht.map(\.id) == [0, 1, 3] && sicht.allSatisfy { $0.start >= t - 1 && $0.end <= t + 168 * 3600 + 1 && $0.end.timeIntervalSince($0.start) >= 168 * 3600 / 160 - 1 }, "Licht im Diagramm: nur im Bild, schmale Balken sichtbar")
+    check(LightRun.numbered([lr(0, 5, 10), lr(1, 1, 10), lr(2, 1.5, 10), lr(3, 9, 10, nil)], gap: 3600).map(\.id) == [1, 0], "Nummern stehen nicht uebereinander")
+    func bild(_ f: UInt8, _ m: [Mode]) -> Lamp {
+        var c = Config(); for i in m.indices { c.modes[i] = m[i] }; c.count = m.count
+        let l = Lamp(); l.live = false; l.phase = .ready; l.got(4, c.bytes); l.got(3, [1, f, 85, 8] + [UInt8](repeating: 0, count: 10))
+        let cal = Calendar(identifier: .gregorian), null = cal.date(from: DateComponents(year: 2024, month: 1, day: 1))!
+        func b(_ v: Int) -> [UInt8] { [UInt8(v & 255), UInt8(v >> 8)] }
+        func at(_ h: Double) -> [UInt8] { let d = Date() - h * 3600; return b(cal.dateComponents([.day], from: null, to: d).day!) + b(cal.component(.hour, from: d) * 60 + cal.component(.minute, from: d)) }
+        l.got(5, Array("USE1".utf8) + b(150) + [255, 0] + b(0) + b(0) + b(0) + [60, 3] + [UInt8](repeating: 0, count: 80))
+        l.got(5, Array("BAT1".utf8) + [0, 12, 40, 85, 0, 0, 0, 0] + [85, 85, 85, 85, 85, 85, 85, 85, 85, 79, 79 | 128, 98 | 128] + [UInt8](repeating: 255, count: 72))
+        if f >= 15 { let k = m.map { UInt8($0.id & 255) }
+            let e = at(1.5) + b(25) + [k[1], 1] + (at(4) + b(40) + [k[0], 0]) + (at(4.2) + b(9) + [k[1], 1]) + (at(10.5) + b(15) + [k[0], 0])
+            l.got(5, Array("SEG1".utf8) + [0, 66, 11, 0] + e + [UInt8](repeating: 0, count: 88 - e.count)) }
+        else { l.got(5, Array("RID1".utf8) + [0, 66, 11, 0] + at(10.5) + b(15) + b(300) + [UInt8](repeating: 0, count: 80)) }
+        l.selected = 12; return l
+    }
+    let zwei = Array(Mode.presets.flatMap { $0.1.map(\.1) }.prefix(2))
+    check(bild(15, zwei).lightRuns.map(\.mode) == [2, 1, 2, 1] && bild(14, zwei).lightRuns.map(\.minutes) == [15], "Diagramm kennt Modus (1.15) und Fahrten (14)")
+    if let p = pictures { for x in Lang.all.map(\.0) { Lang.choice = x; snapshot(bild(15, zwei), p + "/kurve_\(x).png") }; Lang.choice = "de"; snapshot(bild(14, zwei), p + "/kurve_14.png"); snapshot(bild(15, zwei), p + "/kurve_dunkel.png", dark: true) }
+    Lang.choice = "de"; check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)")
+}
+/// Debug-Modus: Messwert -> Volt, Aufzeichnung, Bilder
+func testRaw(_ pictures: String?) {
+    check(abs(RawSample.volt(896) - 4.2) < 0.001 && abs(RawSample.volt(725) - 3.398) < 0.001, "Messwert in Volt")
+    check([(874, false, 100), (853, false, 98), (725, false, 1), (600, false, 1), (836, false, 85), (896, true, 100), (875, true, 98)].allSatisfy { RawSample.percent($0.0, charging: $0.1) == $0.2 }, "Prozent wie in der Firmware")
+    func st(_ raw: Int, _ light: Bool = false, _ chg: Bool = false) -> [UInt8] { [1, 14, 85, 8 | (light ? 1 : 0) | (chg ? 2 : 0), 0, 0, UInt8(raw & 255), UInt8(raw >> 8)] + [UInt8](repeating: 0, count: 6) }
+    let l = Lamp(), t = Date()
+    for (i, r) in [836, 836, 836, 830, 0, 830].enumerated() { l.record(Status(st(r))!, at: t + Double(i)) }
+    l.record(Status(st(830))!, at: t + 20); l.record(Status(st(830, true))!, at: t + 21)
+    check(l.samples.map(\.raw) == [836, 830, 830, 830] && l.samples.last!.light, "nur neue Werte, 0 zaehlt nicht")
+    for i in 0..<12000 { l.record(Status(st(800 + i % 7))!, at: t + 30 + Double(i)) }
+    check(l.samples.count <= 9000 && Set(l.samples.map(\.id)).count == l.samples.count, "Speicher begrenzt")
+    let zeilen = l.samplesText.split(separator: "\n"); check(zeilen.count == l.samples.count + 1 && zeilen.allSatisfy { $0.split(separator: "\t", omittingEmptySubsequences: false).count == 6 }, "Kopieren: Tabelle")
+    let d = UserDefaults(suiteName: "firefly.test")!; d.removePersistentDomain(forName: "firefly.test")
+    let a = Lamp(); a.store = d; let vorher = a.debug; a.debug = true; let b = Lamp(); b.store = d; check(!vorher && b.debug, "Debug-Modus: anfangs aus, bleibt gemerkt"); d.removePersistentDomain(forName: "firefly.test")
+    func bild(_ page: Int) -> Lamp { let l = Lamp(); l.live = false; l.phase = .ready; l.got(4, Config().bytes)
+        for i in 0..<180 { l.record(Status(st(i < 60 ? 845 - i / 30 : i < 120 ? 822 - i / 20 : min(840, 826 + (i - 120) / 4), (60..<120).contains(i)))!, at: Date() - Double(180 - i) * 10) }
+        l.got(3, st(840)); l.debug = true; l.selected = page; return l }
+    for x in Lang.all.map(\.0) { Lang.choice = x; if let p = pictures { snapshot(bild(12), p + "/roh_\(x).png", height: 900); snapshot(bild(11), p + "/roh_lampe_\(x).png") } else { snapshot(bild(12), NSTemporaryDirectory() + "roh.png"); snapshot(bild(11), NSTemporaryDirectory() + "roh.png") } }
+    Lang.choice = "de"; check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)")
+}
+func testVersion(_ pictures: String?) {
+    let app = Lamp.appVersion, teile = app.split(separator: "."), n = Int(teile.count > 1 ? teile[1] : "") ?? 0
+    check(teile.first == "1" && n >= 15 && app == Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, "Version \(app) steht in der App")
+    check([8, 13, 14, 15, 16].map(Lamp.firmwareName) == ["8", "13", "14", "1.15", "1.16"] && Lamp.firmwareName(n) == app, "Namen der Firmware")
+    func lamp(_ f: Int) -> Lamp { let l = Lamp(); l.live = false; l.phase = .ready; l.got(4, Config().bytes); l.got(3, [1, UInt8(f), 62, 8] + [UInt8](repeating: 0, count: 10)); l.selected = 11; return l }
+    check(Lamp().gap == nil && lamp(n).gap == nil, "gleich: kein Hinweis")
+    for f in 8..<n { let l = lamp(f); check2(l.gap == .firmwareOlder && !l.oldFirmware && l.canSleep == (f >= 9), "Firmware \(f)") }; check(lamp(14).gap == .firmwareOlder && !lamp(14).hasModeUse && lamp(14).hasRides, "Firmware 14: Update empfohlen, alles andere geht weiter")
+    check(lamp(n + 1).gap == .firmwareNewer && lamp(n + 1).hasModeUse, "Firmware \(Lamp.firmwareName(n + 1)): neuere App holen")
+    for x in Lang.all.map(\.0) {
+        Lang.choice = x
+        for t in ["Dafür braucht die Lampe Firmware {0} (Firefly-Firmware-{0}.zip).", "Diese App braucht Firmware {0}. Klicke auf „Update-Modus“ und lade dann Firefly-Firmware-{0}.zip mit nRF Connect auf die Lampe.", "Für deine Lampe gibt es Firmware {0} (Firefly-Firmware-{0}.zip). Das Update ist empfohlen, aber kein Muss: Alles, was die Lampe jetzt kann, geht weiter."] {
+            let s = tr(t, app); check2(s.contains("Firefly-Firmware-\(app).zip") && s.lowercased().contains("firmware \(app)") && !s.contains("{"), "Text \(x): \(s)")
+        }
+        if let p = pictures { snapshot(lamp(n), p + "/version_gleich_\(x).png"); snapshot(lamp(14), p + "/version_aelter_\(x).png"); snapshot(lamp(n + 1), p + "/version_neuer_\(x).png") }
+    }
+    Lang.choice = "de"; check(Lang.missing.isEmpty, "Texte nennen \(app), alles uebersetzt \(Lang.missing)")
+    if let p = pictures { snapshot(lamp(14), p + "/version_aelter_dunkel.png", dark: true); let l = lamp(7); snapshot(l, p + "/version_sehr_alt.png") }
+}
+/// Seite "Verbrauch" mit erfundenen Daten, ohne Simulator
+final class FakeLink: Link {          // nimmt jeden Befehl an und schreibt ihn auf
+    let lamp: Lamp, firmware: UInt8; var sent: [[UInt8]] = []
+    init(_ l: Lamp, _ f: UInt8) { lamp = l; firmware = f }
+    func write(_ d: [UInt8]) { sent.append(d); DispatchQueue.main.async { self.lamp.written(ok: true); self.lamp.got(3, [1, self.firmware, 62, 8] + [UInt8](repeating: 0, count: 8) + [d[0], 1]) } }
+    func read(_ what: Int) {}
+}
+func testUse(_ pictures: String?) {
+    let c = Calendar(identifier: .gregorian), heute = c.dateComponents([.day], from: c.date(from: DateComponents(year: 2024, month: 1, day: 1))!, to: c.startOfDay(for: Date())).day!
+    func zwei(_ v: Int) -> [UInt8] { [UInt8(v & 255), UInt8(v >> 8)] }
+    func voll(_ d: [UInt8]) -> [UInt8] { d + [UInt8](repeating: 0, count: 96 - d.count) }
+    func use1(_ rate: Int, _ learned: UInt8) -> [UInt8] { var d = Array("USE1".utf8) + zwei(rate); d += [3, 0, 20, 0, 0, 0, 0, 0, learned, 30]; return voll(d) }
+    func mod1(_ e: [(id: Int, min: Int, mm: Int, mu: Int)]) -> [UInt8] { var d = Array("MOD1".utf8) + [6, 14, 0, 0]; for x in e { for v in [x.id, heute, 450, x.min, x.mm, x.mu, 0] { d += zwei(v) } }; return voll(d) }
+    func seg1(_ p: Int, _ e: [(day: Int, at: Int, min: Int, id: Int, slot: Int)]) -> [UInt8] { var d = Array("SEG1".utf8) + [UInt8(p), 66, 11, 0]; for x in e { for v in [x.day, x.at, x.min, x.id & 255 | x.slot << 8] { d += zwei(v) } }; return voll(d) }
+    func fast(_ a: Double?, _ b: Double) -> Bool { a.map { abs($0 - b) < 1e-9 } == true }
+    // Mittlere Helligkeit von Hand gerechnet
+    let m = [Mode(level: [20, 0, 0, 20, 0]), Mode.presets[0].1[0].1, Mode(level: [0, 40, 40, 40, 0]), Mode(level: [80, 0, 0, 20, 0], fx: [3, 0, 0, 0, 0], speed: 16), Mode(level: [5, 0, 0, 0, 0])]
+    check(zip(m, [40, 92, 120, 30, 5]).allSatisfy { fast($0.load, $1) } && Mode().load == 0, "mittlere Helligkeit: \(m.map(\.load))")
+    check(fast(Mode(level: [0, 100, 0, 100, 100]).load, 80) && fast(Mode(level: [0, 0, 0, 0, 100], fx: [0, 0, 0, 0, 1], speed: 8).load, 50), "Grenze der Lampe zaehlt mit")
+    for f in 0..<11 { for v in [5, 7, 16, 33, 160] { var x = Mode(level: [70, 0, 0, 0, 0]); x.setEffect(0, f); x.setSpeed(0, v); let n = x.speed[0] * 2, einmal = x.load; x.phase[0] = 5; check2(fast(x.load, einmal) && fast(einmal, Double((n * 3..<n * 5).reduce(0) { $0 + x.now(0, $1) }) / Double(2 * n)), "Muster \(f), Tempo \(v)") } }
+    print("OK   alle 11 Muster: Mittel ueber einen Durchlauf stimmt, Versatz aendert nichts")
+    check(Need.about(0) == "unter 10 min" && Need.about(0.5) == "etwa 30 min" && Need.about(1.7) == "etwa 1 h 40 min" && Need.about(2.99) == "etwa 3 h" && Need.about(12.7) == "etwa 13 h" && Need.about(101) == "über 100 h", "Zeiten in Worten")
+    check(Need(perHour: 6.4, measured: false).text == "etwa 6\u{A0}% pro Stunde" && Need(perHour: 0.75, measured: false).text == "etwa 0,8\u{A0}% pro Stunde" && Need(perHour: 0.001, measured: false).text == "etwa 0,1\u{A0}% pro Stunde", "Verbrauch in Worten")
+    // Erst ab Firmware 1.15 fragt die App danach
+    for f in [14, 15] {
+        let l = Lamp(), k = FakeLink(l, UInt8(f)); l.live = false; l.link = k; l.phase = .ready; l.got(4, Config().bytes); l.got(3, [1, UInt8(f), 62, 8] + [UInt8](repeating: 0, count: 10))
+        func ruhe() -> [UInt8] { var n = -1; while n != k.sent.count { n = k.sent.count; RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }; let r = k.sent.filter { $0[0] == 0x35 }.map { $0[1] }; k.sent = []; return r }
+        let beim = ruhe(); l.readModeUse(); let seite = ruhe()
+        check(l.hasModeUse == (f == 15) && beim == (f == 15 ? [1, 10] : [1]) && seite == (f == 15 ? [1, 11, 12, 13, 14, 15, 16, 10] : []) && !l.failed, "Firmware \(Lamp.firmwareName(f)): beim Verbinden \(beim), auf der Seite \(seite)")
+    }
+    var k = Config(); k.count = 5; k.modes = m
+    var links: [FakeLink] = []; defer { links = [] }
+    func lamp() -> Lamp { let l = Lamp(), f = FakeLink(l, 15); links.append(f); l.link = f; l.live = false; l.phase = .ready; l.got(4, k.bytes); l.got(3, [1, 15, 62, 8] + [UInt8](repeating: 0, count: 10)); l.selected = 14; return l }
+    func bilder(_ l: Lamp, _ name: String, _ h: CGFloat) { guard let p = pictures else { return }; for x in Lang.all.map(\.0) { Lang.choice = x; snapshot(l, p + "/\(name)_\(x).png", height: h); if h > 1000 { snapshot(l, p + "/\(name)_schmal_\(x).png", width: 760, height: h) } }; Lang.choice = "de" }
+    // Noch nichts gelernt, noch nie gefahren
+    let neu = lamp(); check(neu.modeRows.allSatisfy { $0.need == nil && $0.mark == nil } && neu.modeRuns.isEmpty, "am Anfang keine Zahlen"); neu.got(5, use1(150, 0)); neu.got(5, mod1([])); neu.got(5, seg1(0, []))
+    check(neu.roughNeed && neu.modeRuns.isEmpty && neu.modeStats.isEmpty && neu.modeRows.allSatisfy { $0.need?.measured == false && $0.stat == nil }, "leer: alles geschaetzt und als grob gekennzeichnet"); bilder(neu, "verbrauch_leer", 860)
+    // Geschaetzt und gemessen
+    let l = lamp(); l.got(5, use1(150, 90))
+    var r = l.modeRows; check(zip(r, [6, 13.8, 18, 4.5, 0.75]).allSatisfy { fast($0.need?.perHour, $1) }, "geschaetzt: \(r.map { $0.need!.text })")
+    check(r.map(\.mark) == [nil, nil, .most, nil, .least] && r[2].bar == 1 && fast(r[0].bar, 1.0 / 3) && fast(r[4].bar, 0.75 / 18), "sparsamster und hungrigster Modus, Balken passen dazu")
+    check(r[0].need!.time(from: 100) == "etwa 16 h" && r[0].need!.time(from: 62) == "etwa 10 h" && r[0].need!.time(from: 3) == "unter 10 min" && r[4].need!.time(from: 100) == "über 100 h", "Laufzeiten")
+    let alt = 0x1234
+    l.got(5, mod1([(m[1].id, 700, 120, 240), (m[0].id, 200, 60, 50), (m[2].id, 95, 59, 200), (alt, 400, 300, 600), (m[3].id, 30, 90, 49)]))
+    r = l.modeRows; check(l.modeStats.count == 5 && r.map { $0.need!.measured } == [true, true, false, false, false] && fast(r[1].need?.perHour, 12) && fast(r[0].need?.perHour, 5) && !l.roughNeed, "gemessen erst ab 1 h und 5 % Akku")
+    check(r.map { $0.stat?.minutes } == [200, 700, 95, 30, nil], "Zeit je Modus")
+    let D = 0x1000, W = 0x800, U = 0x2000
+    l.got(5, seg1(0, [(heute, 965 | W, 12, m[1].id, 1), (heute, 960 | W, 5, m[0].id, 0), (heute, 452 | W, 18, m[1].id, 1), (heute - 1, 1130, 64, m[2].id, 2), (heute - 2, 450, 60, alt, 3), (heute - 3, 1210 | D, 95, m[1].id, 1), (0, 0, 12, m[0].id, 0), (77, 451 | U, 9, m[3].id, 3), (heute - 6, 451 | W, 17, 0x77, 1), (heute - 7, 0, 1, m[4].id, 4), (heute - 8, 1439, 200, m[0].id, 0)]))
+    let z = l.modeRuns; check(z.count == 11 && z.map { l.mode(of: $0)?.index } == [1, 0, 1, 2, nil, 1, 0, 3, nil, 4, 0], "Modus zu jedem Eintrag, geloeschte als frueherer Modus")
+    check(z.map(\.dimmed).firstIndex(of: true) == 5 && z[6].date == nil && z[7].date == nil && z[9].minute == 0 && z[9].date != nil, "gedimmt und Zeit unbekannt")
+    check(z.map { l.cost($0) } == [3, 1, 4, 20, 12, 19, 1, 1, nil, 1, 17], "Akku je Eintrag: \(z.map { l.cost($0).map(String.init) ?? "–" })")
+    let x = c.dateComponents([.hour, .minute], from: z[0].date!); check(x.hour == 16 && x.minute == 5 && c.isDateInToday(z[0].date!), "Uhrzeit")
+    l.got(5, seg1(1, [(heute - 11, 450, 18, m[0].id, 0)])); check(l.modeRuns.count == 12 && l.modeRuns[11].id == 11, "zweite Seite angehaengt"); l.got(5, seg1(1, [])); check(l.modeRuns.count == 11, "Seite ersetzt")
+    // Falsche Formate aendern nichts und landen nicht im Protokoll
+    let log = l.log, st = l.modeStats
+    for (o, i, v) in [(true, 4, 7), (true, 5, 8), (true, 0, 0x4E), (false, 4, 6), (false, 5, 55), (false, 6, 12), (false, 3, 0x32)] as [(Bool, Int, UInt8)] { var b = o ? mod1([(1, 5, 0, 0)]) : seg1(0, []); b[i] = v; l.got(5, b); check2(l.modeStats == st && l.modeRuns == z && l.log == log, "falsches Byte \(i)") }
+    l.got(5, Array(mod1([]).dropLast())); l.got(5, Array(seg1(0, []).prefix(20))); l.got(5, []); check(l.modeStats == st && l.modeRuns == z && ModeStat.parse([]) == nil && ModeRun.parse([]) == nil, "falsche Formate abgelehnt")
+    if let p = pictures { snapshot(l, p + "/verbrauch.png"); snapshot(l, p + "/verbrauch_dunkel.png", dark: true, height: 1180); l.selected = 1 }; bilder(l, "modus_verbrauch", 660); l.selected = 14; bilder(l, "verbrauch", 1180)
+    // Ungespeicherte Aenderung: Zahl folgt sofort, die Liste kennt den Modus weiter
+    l.edited.modes[1].level[1] = 0; l.edited.modes[1].level[2] = 0; r = l.modeRows
+    check(l.changed && fast(r[1].need?.perHour, 3) && r[1].need?.measured == false && r[1].stat == nil && l.mode(of: z[0])?.index == 1 && l.cost(z[0]) == 3, "Aenderung wirkt sofort, alte Eintraege bleiben Modus 2"); if let p = pictures { snapshot(l, p + "/verbrauch_geaendert.png") }
+    l.discard(); l.moveMode(1, to: 0); check(l.mode(of: z[0])?.index == 0 && l.mode(of: z[1])?.index == 1 && l.modeRows[0].need?.measured == true, "Verschieben: Eintraege und Messung wandern mit")
+    l.discard(); l.removeMode(2); check(l.mode(of: z[3]) == nil && l.mode(of: z[7])?.index == 2, "geloescht: frueherer Modus"); l.discard()
+    l.edited.modes[3] = Mode(); check(l.modeRows[3].need == nil && l.modeRows[3].bar == 0 && l.modeRows[2].mark == .most, "Modus ohne Licht: keine Zahl"); if let p = pictures { snapshot(l, p + "/verbrauch_ohne_licht.png") }
+    l.discard(); l.edited.count = 1; check(l.modeRows[0].mark == nil && l.modeRows[0].bar == 1, "ein Modus allein bekommt keine Marke"); l.edited.count = 2; l.edited.modes[1] = l.edited.modes[0]; check(l.modeRows.allSatisfy { $0.mark == nil }, "gleich viel: keine Marke")
+    check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)")
+}
+/// Spielt eine Lampe mit Funk-Empfang (Abschnitt 5 im Vertrag), ohne Simulator
+final class FakeRadio: Link {
+    let lamp: Lamp, firmware: UInt8; var sent: [[UInt8]] = [], knows = true, silent = false, refuse: Set<UInt8> = [], other: [UInt8]?
+    var view = Array("LMM1".utf8) + [UInt8](repeating: 0, count: 92)
+    init(_ l: Lamp, _ f: UInt8 = 15) { lamp = l; firmware = f }
+    func write(_ d: [UInt8]) {
+        sent.append(d)
+        DispatchQueue.main.async { self.lamp.written(ok: true); if !self.silent { self.lamp.got(3, [1, self.firmware, 62, 8] + [UInt8](repeating: 0, count: 8) + [d[0], self.act(d) ? 1 : 0]) } }
+    }
+    private func act(_ d: [UInt8]) -> Bool {
+        if refuse.contains(d[0]) { return false }
+        switch d[0] {
+        case 0x35: return d[1] != 17 || knows
+        case 0x38:
+            guard knows, d.count == 7, d[1] < 16, d[2] < 4 else { return false }
+            view[4] = d[3...6].allSatisfy { $0 == 0 } ? d[1] & 14 : d[1]; view[5] = d[2]; for i in 0..<4 { view[6 + i] = d[3 + i] }; view[10] = view[4] & 1; return true
+        case 0x39: guard knows, d.count == 2, d[1] < 2 else { return false }; view[10] = d[1] == 1 ? 2 : view[4] & 1; view[11] = d[1] == 1 ? 60 : 0; view[18] = 0; return true
+        case 0x3A: guard knows, d.count == 2 else { return false }; view[12] = d[1]; return true
+        default: return true
+        }
+    }
+    func read(_ what: Int) { if what == 5, sent.last == [0x35, 17] { let v = other ?? view; DispatchQueue.main.async { self.lamp.got(5, v) } } }
+    func packet(_ k: Int, _ type: UInt8, _ value: UInt8, _ rssi: Int, own: Bool, ago: Int, count: Int) { let b = [type, value, UInt8(bitPattern: Int8(rssi)), own ? 1 : 0, UInt8(ago & 255), UInt8(ago >> 8), UInt8(count & 255), UInt8(count >> 8)]; for i in 0..<8 { view[32 + 8 * k + i] = b[i] } }
+}
+/// Seite "Signale" mit erfundenen Daten
+func testSignals(_ pictures: String?) {
+    func warte(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    var links: [FakeRadio] = []; defer { links = [] }
+    func lamp(_ f: UInt8 = 15, _ set: (FakeRadio) -> Void = { _ in }) -> (Lamp, FakeRadio) {
+        let l = Lamp(), k = FakeRadio(l, f); links.append(k); set(k); l.live = false; l.link = k; l.phase = .ready; var c = Config(); c.count = 2; c.modes[0] = Mode(level: [20, 0, 0, 20, 0]); c.modes[1] = Mode(level: [0, 0, 0, 60, 0])
+        l.got(4, c.bytes); l.got(3, [1, f, 62, 8] + [UInt8](repeating: 0, count: 10)); l.selected = 15; warte(0.1); k.sent = []; return (l, k)
+    }
+    let A = Array("LMM1".utf8)
+    // Lesen
+    var v = A + [0b1011, 2, 0x11, 0x22, 0xAB, 0x44, 1, 0, 0x21, 0, 0x2C, 1, 7, 0, 3, 0] + [UInt8](repeating: 0, count: 76)
+    let p: [UInt8] = [7, 0x31, 0xC4, 1, 5, 0, 12, 0,  9, 1, 0xB0, 0, 0x10, 0x0E, 1, 0,  1, 0, 0xAB, 0, 0xFF, 0xFF, 0xFF, 0xFF]; for i in 0..<24 { v[32 + i] = p[i] }
+    let r = Radio(v)!
+    check(r.receive && r.brake && !r.turn && r.follow && r.side == 2 && r.net == [0x11, 0x22, 0xAB, 0x44] && r.number == "1122AB44" && r.shown == 0x21 && r.heard == 300 && r.heardOwn == 7 && r.weak == 3, "Einstellungen und Zaehler gelesen")
+    check(r.packets.count == 3 && r.packets.map(\.rssi) == [-60, -80, -85] && r.packets.map(\.own) == [true, false, false] && r.packets.map(\.ago) == [5, 3600, 65535] && r.packets.map(\.count) == [12, 1, 65535], "Nachrichten gelesen, leere Plaetze weggelassen")
+    check(r.packets.map(\.text) == ["Warnblinker + Bremse", "Modus 2", "Koppeln"] && r.command == [0x38, 0b1011, 2, 0x11, 0x22, 0xAB, 0x44], "Nachrichten in Worten, Befehl aus dem Stand")
+    for s in 0..<6 { var b = v; b[10] = UInt8(s); b[11] = 42; let q = Radio(b); check2(q?.state.rawValue == s && q?.left == 42, "Zustand \(s)") }; print("OK   alle Zustaende 0 bis 5 und der Countdown")
+    func staerke(_ x: Int) -> String { Radio.Packet(id: 0, type: 7, value: 0, rssi: x, own: true, ago: 0, count: 1).strength }
+    check([-30, -65, -66, -80, -81, -110].map(staerke) == ["stark", "stark", "mittel", "mittel", "schwach", "schwach"], "Staerke in Worten")
+    check([0, 1, 0x10, 0x20, 0x30, 0x11, 0x40].map { Radio.signal($0) } == ["nichts", "Bremse", "Blinker links", "Blinker rechts", "Warnblinker", "Blinker links + Bremse", "unbekannt"], "Signale in Worten")
+    // Falsche Formate
+    for (i, x) in [(0, 0x4D), (3, 0x32), (5, 4), (10, 6)] as [(Int, UInt8)] { var b = v; b[i] = x; check2(Radio(b) == nil, "falsches Byte \(i)") }
+    check(Radio(Array(v.dropLast())) == nil && Radio(v + [0]) == nil && Radio([]) == nil, "falsche Formate abgelehnt")
+    // Gruppennummer
+    check(Radio.group("1122AB44")! == [0x11, 0x22, 0xAB, 0x44] && ["", "1122AB4", "1122AB445", "1122AB4G", "1122ab44", "00000000", "FFFFFFFF", "+1122AB4"].allSatisfy { Radio.group($0) == nil } && Radio.clean(" 11-22 ab:44xyz99") == "1122AB44", "Gruppennummer: 8 Zeichen, nicht 0 und nicht FFFFFFFF")
+    // Nur ab Firmware 1.15, und nur wenn die Lampe es kennt
+    let (a, ak) = lamp(14); a.watchRadio(true); a.testSignal(1); warte(1.3); a.watchRadio(false); check(!a.hasSignals && ak.sent.isEmpty, "Firmware 14: keine Seite, keine Befehle")
+    let (b, bk) = lamp(15) { $0.knows = false }; b.watchRadio(true); warte(2.3)
+    check(b.hasSignals && b.radioMissing && b.radio == nil && !b.failed && bk.sent == [[0x35, 17]], "fruehe Firmware 1.15: einmal gefragt, Hinweis statt Fehler"); b.watchRadio(false)
+    let (b2, b2k) = lamp(15) { $0.other = A.dropLast() + [0x39] + [UInt8](repeating: 0, count: 92) }; b2.watchRadio(true); warte(0.2); check(b2.radioMissing && b2k.sent.count == 1, "fremde Antwort: auch nur der Hinweis"); b2.watchRadio(false)
+    // Abfragen: etwa jede Sekunde, nur solange die Seite offen ist, ohne anderes zu stoeren
+    let (l, k) = lamp(); l.edited.modes[0].level[0] = 33; let edited = l.edited, text = l.message, log = l.log
+    l.watchRadio(true); warte(3.4); check((3...4).contains(k.sent.count) && k.sent.allSatisfy { $0 == [0x35, 17] } && l.radio?.state == .idle, "Seite offen: \(k.sent.count) Abfragen in 3,4 s")
+    check(l.edited == edited && l.changed && l.message == text && l.log == log && !l.failed, "eigene Aenderungen, Meldung und Protokoll bleiben")
+    k.sent = []; l.selected = 11; warte(1.3); check(k.sent.isEmpty, "andere Seite: keine Abfragen"); l.selected = 15; l.watchRadio(false); k.sent = []; warte(1.3); check(k.sent.isEmpty, "Seite zu: keine Abfragen")
+    l.lost(); l.connected(); l.watchRadio(true); warte(0.1); check(k.sent.isEmpty, "nach einem Abriss erst auf den Status warten"); l.got(3, [1, 15, 62, 8] + [UInt8](repeating: 0, count: 10)); warte(1.3); check(l.radio != nil && k.sent.contains([0x35, 17]), "danach laeuft es von selbst weiter"); l.watchRadio(false); warte(0.1)
+    // Einstellungen gehen sofort raus, gezeigt wird der Stand der Lampe
+    func sende(_ name: String, _ d: [UInt8], _ f: () -> Void) { k.sent = []; f(); warte(0.1); check(k.sent == [d, [0x35, 17]] && l.radioWish == nil && !l.failed, name + ": " + d.map { String(format: "%02X", $0) }.joined(separator: " ")) }
+    l.groupText = "1122AB44"; sende("erste Gruppe schaltet Empfang, Bremslicht und Blinker ein", [0x38, 7, 0, 0x11, 0x22, 0xAB, 0x44]) { l.setGroup() }
+    check(l.radio!.receive && l.radio!.state == .listening && l.radio!.number == "1122AB44" && l.groupText == "1122AB44", "Lampe hat es uebernommen")
+    sende("Seite links", [0x38, 7, 1, 0x11, 0x22, 0xAB, 0x44]) { l.change { $0.side = 1 } }
+    sende("Bremslicht aus", [0x38, 5, 1, 0x11, 0x22, 0xAB, 0x44]) { l.change { $0.brake = false } }
+    sende("Blinker aus", [0x38, 1, 1, 0x11, 0x22, 0xAB, 0x44]) { l.change { $0.turn = false } }
+    sende("Gruppe folgen", [0x38, 9, 1, 0x11, 0x22, 0xAB, 0x44]) { l.change { $0.follow = true } }
+    sende("Empfang aus", [0x38, 8, 1, 0x11, 0x22, 0xAB, 0x44]) { l.change { $0.receive = false } }
+    l.groupText = "0A0B0C0D"; sende("andere Gruppe laesst den Rest stehen", [0x38, 8, 1, 10, 11, 12, 13]) { l.setGroup() }
+    k.sent = []; for x in ["00000000", "123", "FFFFFFFF"] { l.groupText = x; l.setGroup() }; l.change { $0.side = 1 }; warte(0.1); check(k.sent.isEmpty, "falsche Nummer oder nichts geaendert: kein Befehl")
+    sende("Gruppe loeschen", [0x38, 8, 1, 0, 0, 0, 0]) { l.deleteGroup() }; check(l.groupText.isEmpty && !l.radio!.hasGroup, "Feld ist wieder leer")
+    k.sent = []; l.change { $0.side = 2 }; l.change { $0.side = 3 }; l.change { $0.brake = true }; check(l.radioShown!.side == 3 && l.radioShown!.brake && l.radio!.side == 1, "schnell geklickt: Schalter folgen sofort"); warte(0.2)
+    check(k.sent == [[0x38, 8, 2, 0, 0, 0, 0], [0x38, 10, 3, 0, 0, 0, 0], [0x35, 17]] && l.radio!.side == 3 && l.radio!.brake && l.radioWish == nil, "nur der neueste Stand wird nachgeschickt")
+    k.refuse = [0x38]; l.change { $0.side = 0 }; warte(0.1); check(l.failed && l.radioShown!.side == 3 && l.radioWish == nil, "abgelehnt: Meldung, Schalter springt auf den Stand der Lampe zurueck"); k.refuse = []; l.say("")
+    k.silent = true; l.change { $0.side = 0 }; warte(5.3); check(l.failed && l.radioShown!.side == 3, "keine Antwort: genauso"); k.silent = false; l.say("")
+    // Testknoepfe
+    check(Radio.tests.map(\.name) == ["Links", "Rechts", "Warnblinker", "Bremse", "Aus"], "fuenf Testknoepfe")
+    for (t, x) in zip(Radio.tests, [0x10, 0x20, 0x30, 0x01, 0x00] as [UInt8]) { sende(t.name, [0x3A, x]) { l.testSignal(t.value) }; check2(l.radio!.shown == Int(x), "gezeigt \(x)") }
+    // Koppeln
+    sende("Koppeln", [0x39, 1]) { l.learn(true) }; check(l.radio!.state == .learning && l.radio!.left == 60, "Countdown laeuft")
+    k.sent = []; l.change { $0.brake = false }; warte(0.1); check(k.sent.isEmpty, "beim Koppeln keine Einstellungen schicken")
+    k.view[18] = 2; k.view[11] = 41; l.ask(17); warte(0.1); check(l.radio!.weak == 2 && l.radio!.left == 41, "zu weit weg")
+    sende("Abbrechen", [0x39, 0]) { l.learn(false) }; check(l.radio!.state != .learning, "beendet")
+    l.learn(true); warte(0.1); k.sent = []; l.watchRadio(true); warte(0.1); l.watchRadio(false); warte(0.1); check(k.sent == [[0x35, 17], [0x39, 0], [0x35, 17]] && l.radio!.state != .learning, "Seite verlassen beendet das Koppeln")
+    k.view[10] = 3; k.view[4] = 7; for i in 0..<4 { k.view[6 + i] = UInt8(0xA0 + i) }; l.ask(17); warte(0.1); check(l.radio!.state == .learned && l.groupText == "A0A1A2A3" && l.radio!.receive, "gelernt: Nummer steht im Feld")
+    l.groupText = "12"; l.ask(17); warte(0.1); check(l.groupText == "12", "beim Tippen kommt die Abfrage nicht dazwischen")
+    k.view[10] = 4; l.ask(17); warte(0.1); check(l.radio!.state == .timeout, "Zeit vorbei"); k.view[10] = 5; l.ask(17); warte(0.1); check(l.radio!.state == .broken, "Zuhoeren klappt nicht")
+    // Speichern waehrend die Seite offen ist
+    let (s, sk) = lamp(); s.edited.modes[0].level[0] = 44; s.watchRadio(true); s.save(); warte(0.3); let n = sk.sent.firstIndex { $0[0] == 0x11 }; check(n != nil && !s.failed && s.saving, "Speichern geht durch, auch mit offener Seite"); s.got(4, s.edited.bytes); check(!s.saving && !s.changed && s.message == "Gespeichert ✓", "gespeichert"); s.watchRadio(false)
+    check(l.brightRed.isEmpty, "Rot nicht ganz hell"); l.edited.modes[1].level[3] = 100; check(l.brightRed == [1], "Modus 2 hat Rot auf 100 %"); l.edited.modes[1].level[1] = 5; check(l.brightRed.isEmpty, "Grenze der Lampe zaehlt mit")
+    check(LogLine.parse([24, 1, 0, 0, 25, 2, 0, 0, 26, 3, 0, 0]).map(\.text) == ["Zuhören hat nicht geklappt", "Keine Fernbedienung gefunden", "Fernbedienung gekoppelt"], "Protokoll kennt 24 bis 26")
+    // Bilder
+    if let d = pictures {
+        func bild(_ name: String, all: Bool = true, dark: Bool = false, narrow: Bool = false, h: CGFloat = 1240, knows: Bool = true, _ f: (FakeRadio) -> Void = { _ in }) {
+            for x in all ? Lang.all.map(\.0) : ["de"] { Lang.choice = x; let (l, k) = lamp(15) { $0.knows = knows; f($0) }; l.edited.modes[1].level[3] = 100; snapshot(l, d + "/\(name)_\(x)\(dark ? "_dunkel" : "").png", dark: dark, width: narrow ? 760 : 820, height: h); l.watchRadio(false); warte(0.05); _ = k }; Lang.choice = "de"
+        }
+        func an(_ k: FakeRadio) {
+            k.view[4] = 15; k.view[5] = 1; for (i, x) in [0x11, 0x22, 0xAB, 0x44].enumerated() { k.view[6 + i] = UInt8(x) }; k.view[10] = 1; k.view[12] = 0x11; k.view[14] = 214; k.view[16] = 187
+            k.packet(0, 7, 0x11, -52, own: true, ago: 1, count: 4); k.packet(1, 7, 0x30, -71, own: true, ago: 9, count: 38); k.packet(2, 7, 0, -70, own: true, ago: 48, count: 25); k.packet(3, 9, 1, -83, own: false, ago: 130, count: 1); k.packet(4, 8, 0, -91, own: false, ago: 420, count: 12); k.packet(5, 1, 0, -44, own: true, ago: 4000, count: 60); k.packet(6, 6, 1, -78, own: true, ago: 65535, count: 300); k.packet(7, 3, 80, -66, own: false, ago: 65535, count: 65535)
+        }
+        bild("signale_neu"); bild("signale_an", an); bild("signale_an", all: false, dark: true, an); bild("signale_schmal", narrow: true, h: 1300, an)
+        bild("signale_koppeln", h: 660) { $0.view[10] = 2; $0.view[11] = 47; $0.view[18] = 3 }
+        bild("signale_gelernt", all: false, h: 660) { an($0); $0.view[10] = 3 }; bild("signale_zeit_weit", h: 660) { $0.view[10] = 4; $0.view[18] = 3 }; bild("signale_zeit", all: false, h: 660) { $0.view[10] = 4 }; bild("signale_kaputt", all: false, h: 660) { an($0); $0.view[10] = 5 }; bild("signale_frueh", h: 660, knows: false)
+    }
+    check(Lang.missing.isEmpty, "alles uebersetzt \(Lang.missing)")
 }
 /// Hinweis zum iPhone auf der Akku-Seite: erst ab Firmware 12, ohne Simulator
 func testPhone(_ pictures: String?) {
-    for f in 8...14 { for t in 0...1 {
+    for f in 8...15 { for t in 0...1 {
         let l = Lamp(); l.live = false; l.phase = .ready; var c = Config(); c.trigger = t; l.got(4, c.bytes)
         l.got(3, [1, UInt8(f), 62, 8] + [UInt8](repeating: 0, count: 10)); l.selected = 12
         check(l.saved?.trigger == t && l.phoneBattery == (f >= 12) && l.canPair == (f >= 13), "Firmware \(f), Ausloeser \(t): Hinweis \(l.phoneBattery ? "da" : "nicht da")")
@@ -195,7 +451,7 @@ func testRides(_ pictures: String?) {
 /// part 1: Vorschau, Muster, Modi; part 2: Kalender, Akku, Fahrten, Koppeln; 0: beides nacheinander
 func test(_ a: [String], pictures: String?, part: Int = 0) {
     let lamp = Lamp(), sim = SimLink(lamp, a), cal = FakeCalendar(); lamp.link = sim; lamp.source = cal
-    if let p = pictures { snapshot(Lamp(), p + "/1_verbinden.png") }; inAll(Lamp(), "verbinden", pictures); let hl = Lamp(); hl.hear(50); if let p = pictures { snapshot(hl, p + "/18_durchsage.png") }; inAll(hl, "durchsage", pictures)
+    if let p = pictures { snapshot(Lamp(), p + "/1_verbinden.png") }; inAll(Lamp(), "verbinden", pictures); let hl = Lamp(); hl.hear(Heard(percent: 50, charging: true)); if let p = pictures { snapshot(hl, p + "/18_durchsage.png") }; inAll(hl, "durchsage", pictures)
     until("verbunden, Einstellungen und Akku gelesen") { lamp.saved != nil && lamp.status != nil && !lamp.log.isEmpty && lamp.battery.percent == 95 }
     guard lamp.edited.count == 1, lamp.edited.modes[0].level == [20, 0, 0, 20, 0] else { print("FEHLER Grundeinstellung"); exit(1) }
     if part != 2 {
@@ -224,15 +480,18 @@ func test(_ a: [String], pictures: String?, part: Int = 0) {
     lamp.edited.modes[1] = Mode(level: [0, 0, 0, 40, 0], fx: [0, 0, 0, 1, 0], speed: 12); lamp.selected = 0; lamp.selected = 1
     until("Blinken bestaetigt") { lamp.shown == lamp.edited.modes[1] }
     sim.realtime = true; sim.t0 = Date(); sim.done = 0
-    var pic: [(Double, Bool)] = [], last = false, end = Date().addingTimeInterval(9)
+    var pic: [(Double, Bool)] = [], last = false, end = Date().addingTimeInterval(9), stall: [(Double, Double)] = [], before = Date().timeIntervalSinceReferenceDate
     while Date() < end {
         RunLoop.main.run(until: Date().addingTimeInterval(0.002))
-        let t = Date().timeIntervalSinceReferenceDate, on = lamp.picture(lamp.edited.modes[1], at: t - EffectClock.lead)[3] > 0
+        let t = Date().timeIntervalSinceReferenceDate; if t - before > 0.015 { stall.append((before, t)) }; before = t       // der Mac selbst hat gestockt
+        let on = lamp.picture(lamp.edited.modes[1], at: t - EffectClock.lead)[3] > 0
         if on != last { last = on; pic.append((t, on)) }
     }
     let late = sim.changes.filter { $0.0 > end.timeIntervalSinceReferenceDate - 5 && ($0.1 == "0,0,0,40,0" || $0.1 == "0,0,0,0,0") }
     let err = late.map { c in pic.filter { $0.1 == (c.1 == "0,0,0,40,0") }.map { abs($0.0 - c.0) }.min() ?? 9 }.sorted()
     print("     Umschaltungen: \(err.count), Abweichung Mitte \(Int((err.isEmpty ? 9 : err[err.count / 2]) * 1000)) ms, groesste \(Int((err.last ?? 9) * 1000)) ms")
+    let t9 = end.timeIntervalSinceReferenceDate
+    print("     einzeln:", late.map { c in let p = pic.filter { $0.1 == (c.1 == "0,0,0,40,0") }.min { abs($0.0 - c.0) < abs($1.0 - c.0) }?.0 ?? 0; return "\(Int((c.0 - t9) * 1000)):\(Int((p - c.0) * 1000))" }.joined(separator: " "), "| Mac stockt:", stall.filter { $0.1 > t9 - 5 }.map { "\(Int(($0.0 - t9) * 1000))+\(Int(($0.1 - $0.0) * 1000))" }.joined(separator: " "))
     until("Bild laeuft im Takt der Lampe (unter 40 ms)", 0.1) { err.count >= 8 && err.last! < 0.04 }
     sim.realtime = false; end = Date()
     lamp.live = false; until("Vorschau aus") { sim.duty == "-" }
@@ -303,6 +562,36 @@ func test(_ a: [String], pictures: String?, part: Int = 0) {
         lamp.finish(); until("getrennt") { lamp.phase == .searching }; sim.put("K"); sim.put("J 400"); sim.put("K"); sim.put("J 400"); sim.put("M"); until("nach einer Fahrt verbunden") { lamp.phase == .ready && lamp.status != nil && lamp.saved != nil }
         lamp.readRides(); until("Fahrt steht in der Liste") { lamp.rides.count == 1 && lamp.usage != nil }; let r = lamp.rides[0]; check((6...7).contains(r.minutes) && !r.watch && r.load > 0 && r.date.map { abs($0.timeIntervalSinceNow) < 3600 } == true, "\(r.minutes) min, \(r.load) %h, \(r.date!)")
     }
+    if lamp.hasModeUse {                              // zwei Modi leuchten lassen, dann muss die Seite zur Lampe passen
+        let a = Mode(level: [25, 0, 0, 20, 0]), b = Mode.presets[0].1[0].1                                     // die Fahrt davor war mit der Grundeinstellung
+        lamp.edited.count = 2; lamp.edited.modes[0] = a; lamp.edited.modes[1] = b; lamp.edited.startMode = 0; lamp.edited.autoOff = 0; lamp.save(); until("zwei Modi gespeichert") { !lamp.saving && !lamp.changed && lamp.saved?.count == 2 }
+        func ruhe(_ v: Int) { sim.put("U \(v)"); sim.put("J 400"); for _ in 0..<8 { sim.put("J 11") } }
+        lamp.finish(); until("getrennt") { lamp.phase == .searching }
+        ruhe(825); sim.put("K"); sim.put("J 5400"); sim.put("K"); sim.put("K"); ruhe(805)                      // 90 min Modus 1, Akku von 76,7 auf 61,6 %
+        sim.put("K"); sim.put("K"); sim.put("T 5900"); sim.put("K"); sim.put("J 400"); sim.put("M")            // 3 min Modus 2 blinkt Schritt fuer Schritt
+        until("nach zwei Modi verbunden", 90) { lamp.phase == .ready && lamp.status != nil && lamp.saved != nil }
+        lamp.selected = 14; lamp.readModeUse(); lamp.readRides(); until("Seite Verbrauch gelesen") { lamp.modeRuns.count == 3 && lamp.modeStats.count == 3 && lamp.rides.count == 3 && lamp.usage != nil }
+        let r = lamp.modeRuns, f = lamp.rides, x = lamp.modeRows; print("     Liste \(r.map { "\($0.minutes) min \(lamp.mode(of: $0).map { "Modus \($0.index + 1)" } ?? "?")" }), Fahrten \(f.map { "\($0.minutes) min \($0.load) %h" }), \(x.map { "\($0.need!.text), \($0.need!.measured ? "gemessen" : "geschaetzt")" })")
+        check(r.map { lamp.mode(of: $0)?.index } == [1, 0, nil] && r.map(\.slot) == [1, 0, 0] && r[0].minutes == 3 && abs(r[1].minutes - 90) <= 1 && r.allSatisfy { !$0.dimmed && $0.date.map { abs($0.timeIntervalSinceNow) < 4 * 3600 } == true }, "die Lampe weiss, welcher Modus wann an war")
+        check(lamp.stat(b)?.minutes == 3 && lamp.stat(a)?.minutes == r[1].minutes && lamp.modeStats.map(\.id) == [b.id, a.id, Mode(level: [20, 0, 0, 20, 0]).id], "Zeit je Modus")
+        check(abs(f[0].load - b.load * 5900 / 32 / 3600) < 0.15 && abs(f[1].load - a.load * 1.5) < 0.5, "Helligkeit gerechnet wie in der Lampe: \(f[0].load) und \(f[1].load) %h")
+        check(x[0].need!.measured && abs(x[0].need!.perHour - 10.1) < 0.6 && !x[1].need!.measured && abs(x[1].need!.perHour - b.load * lamp.usage!.rate) < 1e-9 && abs(lamp.cost(r[1])! - 16) <= 1, "Modus 1 gemessen, Modus 2 geschaetzt")
+        if let p = pictures { snapshot(lamp, p + "/19_verbrauch.png") }; inAll(lamp, "verbrauch", pictures)
+    }
+    if lamp.hasSignals {                              // Bremslicht, Blinker, Gruppe: alles, was ohne Funkpaket geht
+        lamp.selected = 15; lamp.watchRadio(true); until("Seite Signale: Lampe hat geantwortet") { lamp.radio != nil || lamp.radioMissing }
+        if lamp.radioMissing { print("----  Signale UEBERSPRUNGEN: diese Firmware antwortet noch nicht mit LMM1"); check(!lamp.failed, "kein Fehler, nur der Hinweis"); if let p = pictures { snapshot(lamp, p + "/20_signale.png") } } else {
+            let r = lamp.radio!; check(!r.receive && !r.brake && !r.turn && !r.follow && r.side == 0 && !r.hasGroup && r.state == .idle && r.shown == 0, "am Anfang alles aus")
+            lamp.change { $0.side = 3 }; until("Seite gespeichert") { lamp.radio?.side == 3 && lamp.radioWish == nil }
+            for (t, x) in zip(Radio.tests, [0x10, 0x20, 0x30, 0x01, 0x00]) { lamp.testSignal(t.value); until("Test \(t.name)") { lamp.radio?.shown == x } }
+            lamp.groupText = "1122AB44"; lamp.setGroup(); until("Gruppe gespeichert, Empfang an") { lamp.radio?.number == "1122AB44" && lamp.radio?.receive == true && lamp.radio?.brake == true && lamp.radio?.turn == true }
+            if let p = pictures { snapshot(lamp, p + "/20_signale.png") }; inAll(lamp, "signale", pictures); lamp.watchRadio(true)
+            lamp.learn(true); until("Koppeln laeuft") { lamp.radio?.state == .learning && lamp.radio!.left > 0 }; sim.put("J 61"); until("Koppeln: Zeit vorbei, Gruppe bleibt") { lamp.radio?.state == .timeout && lamp.radio?.number == "1122AB44" }
+            lamp.learn(true); until("noch einmal") { lamp.radio?.state == .learning }; lamp.learn(false); until("abgebrochen") { lamp.radio?.state != .learning }
+            lamp.deleteGroup(); until("Gruppe geloescht, Empfang aus") { lamp.radio?.hasGroup == false && lamp.radio?.receive == false }; check(!lamp.failed && !lamp.changed, "sonst nichts veraendert")
+        }
+        lamp.watchRadio(false)
+    }
     if lamp.hasPair {
         sim.events = []; lamp.pair(); until("iPhone koppeln: Lampe trennt, App zeigt die Schritte") { sim.events == ["D"] && lamp.phase == .searching && lamp.pairing && lamp.goodbye.isEmpty }
         inAll(lamp, "koppeln", pictures); sim.put("J 185"); sim.put("M"); until("danach wieder verbunden") { lamp.phase == .ready && !lamp.pairing && lamp.status != nil && lamp.saved != nil }
@@ -347,7 +636,12 @@ struct Icon: View {
             if a.first?.hasPrefix("--") == true { Lang.choice = "de" }
             switch a.first {
             case "--test-sprachen": testLang()
-            case "--test-durchsage": testHeard()
+            case "--test-durchsage": _ = NSApplication.shared; testHeard(a.count > 1 ? a[1] : nil)
+            case "--test-roh": _ = NSApplication.shared; testRaw(a.count > 1 ? a[1] : nil)
+            case "--test-kurve": _ = NSApplication.shared; testCurve(a.count > 1 ? a[1] : nil)
+            case "--test-version": _ = NSApplication.shared; testVersion(a.count > 1 ? a[1] : nil)
+            case "--test-verbrauch": _ = NSApplication.shared; testUse(a.count > 1 ? a[1] : nil)
+            case "--test-signale": _ = NSApplication.shared; testSignals(a.count > 1 ? a[1] : nil)
             case "--test-iphone": _ = NSApplication.shared; testPhone(a.count > 1 ? a[1] : nil)
             case "--test-fahrten": _ = NSApplication.shared; testRides(a.count > 1 ? a[1] : nil)
             case "--test-plan": testPlan(); testBattery()

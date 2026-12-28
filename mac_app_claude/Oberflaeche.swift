@@ -1,7 +1,8 @@
 //#claude  Fenster der App
 import SwiftUI
 
-private let general = 10, device = 11, power = 12, trips = 13
+private let general = 10, device = 11, power = 12, trips = 13, use = 14, signals = 15
+private func batteryIcon(_ p: Int, _ charging: Bool) -> String { charging ? "battery.100percent.bolt" : p > 60 ? "battery.100percent" : p > 20 ? "battery.50percent" : "battery.25percent" }
 
 struct LampPicture: View {                             // Schema, keine genaue Abbildung
     let mode: Mode, lamp: Lamp
@@ -46,7 +47,11 @@ struct ModeEditor: View {
                 if lamp.edited.count > 1 { Button(tr("Löschen"), role: .destructive) { lamp.removeMode(index) } }
             }
             LampPicture(mode: m, lamp: lamp)
-            Toggle(tr("Sofort auf der Lampe zeigen"), isOn: $lamp.live).toggleStyle(.switch)
+            HStack {
+                Toggle(tr("Sofort auf der Lampe zeigen"), isOn: $lamp.live).toggleStyle(.switch)
+                Spacer()
+                if let n = lamp.need(m) { Text(n.text).foregroundStyle(.secondary).monospacedDigit() }
+            }
             VStack(spacing: 12) { ForEach(0..<5, id: \.self) { k in row(k, m) } }
             let capped = (0..<5).filter { m.level[$0] > m.limit($0) }
             if !capped.isEmpty {
@@ -184,11 +189,17 @@ struct DeviceView: View {
             if let s = lamp.status {
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 6) {
                     GridRow { Text(tr("Akku")).foregroundStyle(.secondary); Text(lamp.batteryText) }
-                    GridRow { Text(tr("Firmware")).foregroundStyle(.secondary); Text(tr("Version {0}", s.firmware)) }
+                    GridRow { Text(tr("Firmware")).foregroundStyle(.secondary); Text(tr("Version {0}", Lamp.firmwareName(s.firmware))) }
+                    GridRow { Text("App").foregroundStyle(.secondary); Text(tr("Version {0}", Lamp.appVersion)) }
                     GridRow {
                         Text("iPhone").foregroundStyle(.secondary)
                         HStack(spacing: 12) { Text(s.phoneBond ? tr("gekoppelt") : tr("nicht gekoppelt")); if lamp.hasPair { Button(tr("iPhone koppeln …")) { lamp.ask = 3 }.disabled(!lamp.canPair) } }
                     }
+                }
+                if let g = lamp.gap {
+                    Label(g == .firmwareOlder ? tr("Für deine Lampe gibt es Firmware {0} (Firefly-Firmware-{0}.zip). Das Update ist empfohlen, aber kein Muss: Alles, was die Lampe jetzt kann, geht weiter.", Lamp.appVersion)
+                          : tr("Die Firmware ist neuer als diese App. Hol dir am besten die App {0}, dann kannst du alles Neue benutzen.", Lamp.firmwareName(s.firmware)), systemImage: "info.circle")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack {
@@ -198,9 +209,10 @@ struct DeviceView: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Button(tr("Ganz ausschalten")) { lamp.sleep() }.disabled(!lamp.canSleep)
-                Text((lamp.status?.firmware ?? 9) < 9 ? tr("Dafür braucht die Lampe Firmware 14 (firefly_v14_dfu.zip).") : lamp.changed ? tr("Speichere zuerst deine Änderungen.") : tr("Dann funkt sie nicht mehr, auch iPhone und Uhr können sie nicht einschalten. Ein Druck auf die Taste oder das Ladepad weckt sie. Ohne App: Taste fünfmal schnell drücken."))
+                Text((lamp.status?.firmware ?? 9) < 9 ? tr("Dafür braucht die Lampe Firmware {0} (Firefly-Firmware-{0}.zip).", Lamp.appVersion) : lamp.changed ? tr("Speichere zuerst deine Änderungen.") : tr("Dann funkt sie nicht mehr, auch iPhone und Uhr können sie nicht einschalten. Ein Druck auf die Taste oder das Ladepad weckt sie. Ohne App: Taste fünfmal schnell drücken."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            Toggle(isOn: $lamp.debug) { Text(tr("Debug-Modus: rohe Akku-Spannung auf der Seite „Akku“ zeigen")) }.toggleStyle(.checkbox)
             HStack { Text(tr("Was zuletzt passiert ist")).font(.headline); Spacer(); Button(tr("Aktualisieren")) { lamp.readLog() } }
             ScrollView {
                 VStack(alignment: .leading, spacing: 5) {
@@ -236,7 +248,7 @@ struct ConnectView: View {
             Image(systemName: "lightbulb.led.fill").font(.system(size: 54)).foregroundStyle(.orange)
             if lamp.phase == .ready && lamp.oldFirmware {
                 Text(tr("Auf der Lampe ist noch eine ältere Firmware")).font(.title2.bold())
-                Text(tr("Diese App braucht Firmware 14. Klicke auf „Update-Modus“ und lade dann firefly_v14_dfu.zip mit nRF Connect auf die Lampe."))
+                Text(tr("Diese App braucht Firmware {0}. Klicke auf „Update-Modus“ und lade dann Firefly-Firmware-{0}.zip mit nRF Connect auf die Lampe.", Lamp.appVersion))
                     .multilineTextAlignment(.center).frame(maxWidth: 440)
                 HStack { Button(tr("Nicht jetzt")) { lamp.finish() }; Button(tr("Update-Modus")) { lamp.update() }.buttonStyle(.borderedProminent) }
             } else if case .problem(let t) = lamp.phase {
@@ -251,10 +263,11 @@ struct ConnectView: View {
                 Text(tr("Du hast 3 Minuten. Drück solange nicht auf die Taste, das bricht ab. Ist noch ein anderes iPhone mit der Lampe gekoppelt? Schalte dort so lange Bluetooth aus. Zu spät? Verbinde die Lampe wieder mit der App und klicke noch einmal auf den Knopf.")).multilineTextAlignment(.center).frame(maxWidth: 440).font(.callout).foregroundStyle(.secondary)
                 Button(tr("Fertig")) { lamp.pairing = false }.buttonStyle(.borderedProminent)
             } else {
-                if let p = lamp.heard {
+                if let h = lamp.heard {
                     VStack(spacing: 6) {
-                        Label(tr("Lädt: {0} %", p), systemImage: "battery.100percent.bolt").font(.title3.bold()).monospacedDigit()
-                        ProgressView(value: Double(p), total: 100).tint(.green).frame(width: 260).accessibilityLabel(tr("Akku"))
+                        Label(h.charging ? tr("Lädt: {0} %", h.percent) : tr("Licht an: {0} %", h.percent), systemImage: batteryIcon(h.percent, h.charging)).font(.title3.bold()).monospacedDigit()
+                        ProgressView(value: Double(h.percent), total: 100).tint(h.charging || h.percent > 20 ? .green : .orange).frame(width: 260).accessibilityLabel(tr("Akku"))
+                        if !h.charging { Text(tr("Akku der Lampe")).font(.callout).foregroundStyle(.secondary) }     // sonst klingt es nach Helligkeit
                     }
                 }
                 Text(lamp.goodbye.isEmpty ? tr("Lampe verbinden") : lamp.goodbye).font(.title2.bold()).multilineTextAlignment(.center)
@@ -273,7 +286,6 @@ struct ConnectView: View {
 
 struct MainView: View {
     @ObservedObject var lamp: Lamp
-    private var batteryIcon: String { let b = lamp.battery.percent ?? 100; return lamp.battery.charging ? "battery.100percent.bolt" : b > 60 ? "battery.100percent" : b > 20 ? "battery.50percent" : "battery.25percent" }
     static let rowHeight = 44.0, gap = 3.0
     /// Zeile eines Modus: anklicken waehlt aus, ziehen verschiebt
     private func modeRow(_ i: Int) -> some View {
@@ -317,8 +329,10 @@ struct MainView: View {
                     Divider().padding(.vertical, 8)
                     row(tr("Allgemein"), "gearshape", general)
                     row(tr("Lampe"), "lightbulb", device)
-                    row(tr("Akku"), batteryIcon, power, lamp.battery.percent.map { tr("{0} %", $0) } ?? "")
+                    row(tr("Akku"), batteryIcon(lamp.battery.percent ?? 100, lamp.battery.charging), power, lamp.battery.percent.map { tr("{0} %", $0) } ?? "")
                     if lamp.hasRides { row(tr("Fahrten"), "bicycle", trips) }
+                    if lamp.hasModeUse { row(tr("Verbrauch"), "chart.bar.fill", use) }
+                    if lamp.hasSignals { row(tr("Signale"), "antenna.radiowaves.left.and.right", signals) }
                     if lamp.shouldCharge { Label(tr("Bitte laden"), systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).padding(.leading, 8).padding(.top, 4) }
                     Spacer()
                 }.coordinateSpace(.named("modi")).padding(12).frame(width: 220).background(.quaternary.opacity(0.35))
@@ -330,6 +344,8 @@ struct MainView: View {
                             else if lamp.selected == device { DeviceView(lamp: lamp) }
                             else if lamp.selected == power { BatteryView(lamp: lamp) }
                             else if lamp.selected == trips { RidesView(lamp: lamp) }
+                            else if lamp.selected == use { UsageView(lamp: lamp) }
+                            else if lamp.selected == signals { SignalView(lamp: lamp) }
                             else if lamp.selected < lamp.edited.count { ModeEditor(lamp: lamp, index: lamp.selected) }
                         }.padding(22).frame(maxWidth: .infinity, alignment: .topLeading)
                     }

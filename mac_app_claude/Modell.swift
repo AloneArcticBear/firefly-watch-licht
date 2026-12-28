@@ -1,4 +1,4 @@
-//#claude  Firefly einstellen: Datenformat und Ablauf (passt zu custom_fw_claude/firefly_v14/main.c)
+//#claude  Firefly einstellen: Datenformat und Ablauf (passt zu custom_fw_claude/firefly_v15/main.c)
 import Foundation
 import Combine
 
@@ -115,6 +115,8 @@ struct Status: Equatable {
     var step: Int?                    // so viele Schritte (32 pro s) laeuft der Effekt auf der Lampe schon
     var raw = 0                       // Akku-Messwert (0 = keiner)
     var planDays = 0                  // so lange reicht der Kalender-Plan auf der Lampe noch
+    /// ohne das, was sich immer aendert und nirgends sofort zu sehen ist
+    var visible: Status { var s = self; s.uptime = 0; s.lastCmd = 0; s.lastOK = false; s.step = nil; return s }
     init() {}
     init?(_ d: [UInt8]) {
         guard d.count >= 14, d[0] == 1 else { return nil }
@@ -134,7 +136,8 @@ struct LogLine: Identifiable, Equatable {
         6: "Uhr nutzt den Sensor", 7: "Uhr nutzt den Sensor nicht mehr", 8: "Befehl: Licht an", 9: "Befehl: Licht aus", 10: "Taste gedrückt",
         11: "Einstell-Modus an", 12: "Einstell-Modus aus", 13: "Fremdes Gerät abgelehnt", 14: "Akku leer, Licht aus", 15: "Automatisch ausgeschaltet", 16: "Einstellungen gespeichert",
         17: "Ruhezeit beginnt", 18: "Lampe hört wieder zu", 19: "Kalender-Plan bekommen",
-        20: "Akku-Stand gezeigt", 21: "Akku-Warnung gezeigt", 22: "Ganz ausgeschaltet", 23: "Akku knapp, Licht wird dunkler"]
+        20: "Akku-Stand gezeigt", 21: "Akku-Warnung gezeigt", 22: "Ganz ausgeschaltet", 23: "Akku knapp, Licht wird dunkler",
+        24: "Fernbedienung gekoppelt", 25: "Keine Fernbedienung gefunden", 26: "Zuhören hat nicht geklappt"]
     static func parse(_ d: [UInt8]) -> [LogLine] {
         stride(from: 0, to: d.count - 3, by: 4).compactMap { i in
             let v = (0..<4).reduce(0) { $0 | Int(d[i + $1]) << (8 * $1) }
@@ -177,6 +180,9 @@ struct BatteryGauge {
     }
 }
 
+/// Akkustand, den die Lampe ohne Verbindung meldet: auf dem Ladepad (ab Firmware 11) und bei Licht (ab Firmware 1.15)
+struct Heard: Equatable { let percent: Int, charging: Bool }
+
 /// Verbindung zur Lampe: echtes Bluetooth oder Simulator
 protocol Link: AnyObject {
     func write(_ d: [UInt8])
@@ -186,7 +192,12 @@ protocol Link: AnyObject {
 final class Lamp: ObservableObject {
     enum Phase: Equatable { case problem(String), searching, connecting, ready }
     @Published var phase = Phase.searching
-    @Published var status: Status?
+    /// Die Lampe meldet sich jede Sekunde. Neu gezeichnet wird nur, wenn man etwas davon sieht, sonst alle 10 s (Angaben wie "vor 3 Minuten")
+    var status: Status? { willSet {
+        let t = Date().timeIntervalSinceReferenceDate
+        if newValue?.visible != status?.visible || t - drawn >= 10 { drawn = t; objectWillChange.send() }
+    } }
+    private var drawn = 0.0
     @Published var edited = Config() { didSet { if live && loaded && !moving && edited.modes != oldValue.modes { showPreview() } } }
     @Published private(set) var saved: Config?
     @Published var log: [LogLine] = []
@@ -197,12 +208,20 @@ final class Lamp: ObservableObject {
     @Published var pairing = false                  // zeigt nach dem Knopf die Schritte am iPhone
     @Published private(set) var oldFirmware = false
     @Published var language = Lang.choice { didSet { Lang.choice = language; store?.set(language, forKey: "sprache"); if !failed { message = "" } } }
-    /// Lade-Durchsage: Akkustand ohne Verbindung (ab Firmware 11)
-    @Published private(set) var heard: Int?
+    @Published private(set) var heard: Heard?
     private var heardAt = Date.distantPast
-    func hear(_ percent: Int) {
-        heardAt = Date(); if heard != percent { heard = percent }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in if let self, Date().timeIntervalSince(self.heardAt) >= 59 { self.heard = nil } }
+    func hear(_ h: Heard) {
+        heardAt = Date(); if heard != h { heard = h }
+        let wait = h.charging ? 60.0 : 20              // ist das Licht aus, soll "Licht an" bald verschwinden
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in if let self, Date().timeIntervalSince(self.heardAt) >= wait - 1 { self.heard = nil } }
+    }
+    /// App und Firmware haben dieselbe Version: Firmware 15 heisst 1.15, aeltere behalten ihre Nummer
+    static func firmwareName(_ n: Int) -> String { n >= 15 ? "1.\(n)" : "\(n)" }
+    static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    enum Gap { case firmwareOlder, firmwareNewer }
+    var gap: Gap? {
+        guard let f = status?.firmware, let a = Lamp.appVersion.split(separator: ".").dropFirst().first.flatMap({ Int($0) }), f != a else { return nil }
+        return f < a ? .firmwareOlder : .firmwareNewer
     }
     @Published var ask: Int?          // offene Rueckfrage in der Ansicht tr("Lampe")
     @Published var live = true { didSet { guard live != oldValue else { return }; if live { showPreview() } else { send([4]) } } }
@@ -214,19 +233,52 @@ final class Lamp: ObservableObject {
     var source: CalendarSource?
     var store: UserDefaults? { didSet {
         if let l = store?.string(forKey: "sprache"), l != language { language = l }
+        debug = store?.bool(forKey: "debug") ?? false
         if let d = store?.data(forKey: "plan"), let r = try? JSONDecoder().decode(PlanRule.self, from: d) { savedRule = r; rule = r }
     } }
+    @Published var debug = false { didSet { if debug != oldValue { store?.set(debug, forKey: "debug") } } }      // zeigt rohe Messwerte auf der Seite Akku
+    @Published var samples: [RawSample] = []                              // aeltester zuerst
     private var sentRule = PlanRule(), greeted = false, moving = false
     @Published private(set) var usage: Usage?
     @Published private(set) var history: [BatteryHistory.Point] = []      // neuester zuerst
     @Published private(set) var rides: [Ride] = []                        // neueste zuerst
+    @Published private(set) var modeStats: [ModeStat] = []                // Zeit und Verbrauch je Modus
+    @Published private(set) var modeRuns: [ModeRun] = []                  // welcher Modus wann an war, neueste zuerst
+    // Seite "Signale" (Signale.swift): der Stand kommt etwa jede Sekunde von der Lampe, solange die Seite offen ist
+    @Published private(set) var radio: Radio?
+    @Published private(set) var radioWish: Radio?    // unterwegs zur Lampe, noch nicht bestaetigt
+    @Published private(set) var radioMissing = false // fruehe Firmware 1.15 ohne Signale
+    @Published var groupText = ""
+    private var radioTimer: Timer?, radioAsked = false
+    func watchRadio(_ on: Bool) {
+        radioTimer?.invalidate(); radioTimer = nil
+        guard on else { if radio?.state == .learning { learn(false) }; return }
+        radioMissing = false; if hasSignals { ask(17) }                    // nach einem Abriss kommt der Status erst noch
+        radioTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            guard self.phase == .ready, self.hasSignals, self.selected == 15, !self.radioMissing, !self.saving, self.current == nil, self.queue.isEmpty else { return }
+            self.ask(17)
+        }
+    }
+    /// Einstellung, Koppeln oder Test: gleich senden und danach nachsehen, was die Lampe daraus gemacht hat
+    func radioSend(_ d: [UInt8], wish: Radio? = nil) {
+        guard phase == .ready, hasSignals else { return }
+        if let w = wish { radioWish = w }
+        queue.removeAll { $0 == [0x35, 17] || ($0[0] == 0x38 && d[0] == 0x38) }
+        send(d); send([0x35, 17])
+    }
+    private func gotRadio(_ r: Radio) {
+        if r.net != radio?.net { groupText = r.hasGroup ? r.number : "" }
+        radio = r; radioMissing = false
+        if current?[0] != 0x38 && !queue.contains(where: { $0[0] == 0x38 }) { radioWish = nil }
+    }
     @Published var hover: Date?       // Maus ueber der Kurve
     struct Drag: Equatable { var start: Int, at: Int, offset = 0.0 }
     @Published private(set) var drag: Drag?          // dieser Modus wird gerade verschoben
     weak var link: Link?
     private(set) var shown: Mode?     // das zeigt die Lampe gerade wirklich (bestaetigt)
     private(set) var clock = EffectClock()
-    @Published private(set) var battery = BatteryGauge()
+    private(set) var battery = BatteryGauge() { willSet { if newValue.percent != battery.percent || newValue.charging != battery.charging { objectWillChange.send() } } }
     private var queue: [[UInt8]] = [], current: [UInt8]?, waitStatus = false, taken = false, stamp = 0, loaded = false, verify: Config?
 
     var changed: Bool { saved != nil && (edited != saved || rule != savedRule) }
@@ -307,7 +359,7 @@ final class Lamp: ObservableObject {
     private func pump() {
         guard current == nil, !queue.isEmpty else { return }
         let d = queue.removeFirst()
-        current = d; taken = false; waitStatus = [0x11, 0x12, 0x21, 0x33, 0x35].contains(d[0]); stamp += 1
+        current = d; taken = false; waitStatus = [0x11, 0x12, 0x21, 0x33, 0x35, 0x38, 0x39, 0x3A].contains(d[0]); stamp += 1
         let s = stamp
         link?.write(d)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
@@ -316,10 +368,10 @@ final class Lamp: ObservableObject {
         }
     }
     private func next() { current = nil; waitStatus = false; pump() }
-    private func fail(_ t: String) { saving = false; verify = nil; say(t, bad: true) }
+    private func fail(_ t: String) { saving = false; verify = nil; radioWish = nil; say(t, bad: true) }
 
     // Rueckmeldungen der Verbindung
-    func connected() { phase = .ready; goodbye = ""; pairing = false; say(""); clock.reset(); shown = nil; greeted = false; usage = nil; history = []; rides = []; drag = nil; battery.reset(); link?.read(4); link?.read(5) }
+    func connected() { phase = .ready; goodbye = ""; pairing = false; say(""); clock.reset(); shown = nil; greeted = false; usage = nil; history = []; rides = []; modeStats = []; modeRuns = []; radio = nil; radioWish = nil; radioMissing = false; radioAsked = false; groupText = ""; drag = nil; battery.reset(); link?.read(4); link?.read(5) }
     func lost() {
         queue = []; current = nil; waitStatus = false; stamp += 1; status = nil; drag = nil; loaded = false; oldFirmware = false
         if saving { fail(tr("Verbindung beim Speichern verloren. Bitte noch einmal speichern.")) }
@@ -336,16 +388,17 @@ final class Lamp: ObservableObject {
         switch what {
         case 3:
             guard let s = Status(d) else { return }
-            if s.firmware < 8 { oldFirmware = true } else if !greeted { greet(); readUsage() }
+            if s.firmware < 8 { oldFirmware = true } else if !greeted { greet(); readUsage(); if s.firmware >= 15 { ask(10) } }
             if s.preview && status?.preview != true { clock.reset() }
             if let n = s.step { clock.add(n, at: Date().timeIntervalSinceReferenceDate) }
             battery.add(s.battery, plugged: s.charging, at: Date().timeIntervalSinceReferenceDate)
-            status = s
+            status = s; record(s)
             if waitStatus, taken, let c = current, s.lastCmd == Int(c[0]) {
-                if !s.lastOK { queue = [] } else if c[0] == 0x35 { link?.read(5) }      // vor dem naechsten Befehl abholen
+                if c == [0x35, 17] && !s.lastOK { radioMissing = true; radio = nil; radioWish = nil; next(); return }     // kein Fehler: diese Firmware kennt es nur noch nicht
+                if !s.lastOK { queue = [] } else if c[0] == 0x35 { radioAsked = c[1] == 17; link?.read(5) }      // vor dem naechsten Befehl abholen
                 next()
                 if !s.lastOK { fail(tr("Die Lampe hat das abgelehnt.")) }
-                else if c[0] == 0x35 {}
+                else if [0x35, 0x38, 0x39, 0x3A].contains(c[0]) {}
                 else if c[0] == 0x33 { savedRule = sentRule; store?.set(try? JSONEncoder().encode(savedRule), forKey: "plan") }
                 else if c[0] == 0x21 { say(tr("Kopplungen gelöscht. Entferne „Firefly“ auch in den Bluetooth-Einstellungen vom iPhone.")) }
                 else { if c[0] == 0x12 { verify = nil; loaded = false; saved = nil }; link?.read(4) }
@@ -367,9 +420,13 @@ final class Lamp: ObservableObject {
             loaded = true
             if first && live { showPreview() }
         case 5:
-            if let u = Usage(d) { usage = u } else if let h = BatteryHistory(d, now: Date()) { history = h.page == 0 ? h.points : history.filter { $0.id <= 84 } + h.points }
+            if radioAsked && !Radio.isView(d) { radioMissing = true; radio = nil; radioWish = nil }
+            radioAsked = false
+            if let r = Radio(d) { gotRadio(r) } else if let u = Usage(d) { usage = u } else if let h = BatteryHistory(d, now: Date()) { history = h.page == 0 ? h.points : history.filter { $0.id <= 84 } + h.points }
             else if let r = Ride.parse(d) { rides = rides.filter { $0.id < r.page * Ride.perPage } + r.rides }
-            else if d.starts(with: Array("BAT1".utf8)) || d.starts(with: Array("RID1".utf8)) {} else { log = LogLine.parse(d) }
+            else if let m = ModeStat.parse(d) { modeStats = m }
+            else if let r = ModeRun.parse(d) { modeRuns = modeRuns.filter { $0.id < r.page * ModeRun.perPage } + r.runs }
+            else if (d.first ?? 0) < 32 { log = LogLine.parse(d) }         // Protokoll beginnt mit einer Nummer, alles andere mit Buchstaben
         default: break
         }
     }

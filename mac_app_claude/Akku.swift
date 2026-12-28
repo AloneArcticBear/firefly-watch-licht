@@ -89,6 +89,7 @@ struct BatteryView: View {
                     }.monospacedDigit()
                 }
             }
+            if lamp.debug { Divider(); RawView(lamp: lamp) }
             Divider()
             Text(tr("Ohne App")).font(.headline)
             note((lamp.status?.firmware ?? 11) >= 10 ? tr("Drück die Taste zweimal schnell: Alle LEDs blinken schwach, einmal für je 10 %. Bei 60 % also sechsmal, nach fünf kommt eine kleine Pause.") : tr("Drück die Taste dreimal schnell: Alle LEDs blinken schwach, einmal für je 10 %. Bei 60 % also sechsmal, nach fünf kommt eine kleine Pause."))
@@ -111,7 +112,7 @@ struct BatteryView: View {
                 if lamp.saved?.trigger == 1 { note(tr("Weil die Lampe auf die Uhr hört, verbindet sie sich nur auf dem Ladepad mit dem iPhone.")) }
                 note(tr("Der Akku soll dann in den Bluetooth-Einstellungen und im Batterien-Widget stehen. An einem iPhone hat die Anzeige schon geklappt. Ein Ladesymbol erscheint vielleicht nicht."))
             }
-        }.onAppear { lamp.readUsage(); lamp.readHistory() }
+        }.onAppear { lamp.readHistory(); if lamp.hasModeUse { lamp.readModeUse() } else { lamp.readUsage(); lamp.readRides() } }
     }
 }
 

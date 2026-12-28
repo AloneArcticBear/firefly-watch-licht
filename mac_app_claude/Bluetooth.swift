@@ -14,12 +14,13 @@ final class BLELink: NSObject, Link, CBCentralManagerDelegate, CBPeripheralDeleg
         dev = nil; ch = [:]
         guard cm.state == .poweredOn else { return }
         lamp.phase = .searching
-        cm.scanForPeripherals(withServices: [BLELink.id(1), CBUUID(string: "180F")], options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        // ohne Filter: bei Licht nennt die Lampe im Funk keinen Dienst, an dem macOS sie erkennen koennte
+        cm.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
     }
-    /// Prozent aus der Lade-Durchsage: FF FF "FFLY" Prozent 1
-    static func charge(_ d: Data?) -> Int? {
-        guard let b = d.map({ [UInt8]($0) }), b.count == 8, Array(b[0..<6]) == [0xFF, 0xFF] + Array("FFLY".utf8), b[7] == 1, b[6] <= 100 else { return nil }
-        return Int(b[6])
+    /// Akku-Signal: FF FF "FFLY" Prozent, dann Bit 0 = laedt, Bit 1 = Licht an (Firmware 11 bis 14 senden immer 1)
+    static func charge(_ d: Data?) -> Heard? {
+        guard let b = d.map({ [UInt8]($0) }), b.count == 8, Array(b[0..<6]) == [0xFF, 0xFF] + Array("FFLY".utf8), (1...3).contains(b[7]), b[6] <= 100 else { return nil }
+        return Heard(percent: Int(b[6]), charging: b[7] & 1 != 0)
     }
     private func retry(_ p: CBPeripheral) { cm.cancelPeripheralConnection(p) }
 
@@ -33,7 +34,7 @@ final class BLELink: NSObject, Link, CBCentralManagerDelegate, CBPeripheralDeleg
         }
     }
     func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData: [String: Any], rssi: NSNumber) {
-        if let n = BLELink.charge(advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data) { lamp.hear(n); return }
+        if let h = BLELink.charge(advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data) { lamp.hear(h); return }
         let ids = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         guard dev == nil, ids.contains(BLELink.id(1)) else { return }      // andere Geraete mit Akkudienst nie verbinden
         dev = p; p.delegate = self

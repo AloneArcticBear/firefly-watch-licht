@@ -681,11 +681,11 @@ Turn off completely
 Apagar del todo
 Spegni del tutto
 
-Dafür braucht die Lampe Firmware 14 (firefly_v14_dfu.zip).
-The light needs firmware 14 for this (firefly_v14_dfu.zip).
-Pour cela, la lampe a besoin du firmware 14 (firefly_v14_dfu.zip).
-Para esto la luz necesita el firmware 14 (firefly_v14_dfu.zip).
-Per questo la luce ha bisogno del firmware 14 (firefly_v14_dfu.zip).
+Dafür braucht die Lampe Firmware {0} (Firefly-Firmware-{0}.zip).
+The light needs firmware {0} for this (Firefly-Firmware-{0}.zip).
+Pour cela, la lampe a besoin du firmware {0} (Firefly-Firmware-{0}.zip).
+Para esto la luz necesita el firmware {0} (Firefly-Firmware-{0}.zip).
+Per questo la luce ha bisogno del firmware {0} (Firefly-Firmware-{0}.zip).
 
 Speichere zuerst deine Änderungen.
 Save your changes first.
@@ -771,11 +771,11 @@ La lampe a encore un ancien firmware
 La luz todavía tiene un firmware antiguo
 La luce ha ancora un vecchio firmware
 
-Diese App braucht Firmware 14. Klicke auf „Update-Modus“ und lade dann firefly_v14_dfu.zip mit nRF Connect auf die Lampe.
-This app needs firmware 14. Click “Update mode”, then load firefly_v14_dfu.zip onto the light with nRF Connect.
-Cette app a besoin du firmware 14. Clique sur « Mode mise à jour », puis installe firefly_v14_dfu.zip sur la lampe avec nRF Connect.
-Esta app necesita el firmware 14. Haz clic en «Modo de actualización» y carga firefly_v14_dfu.zip en la luz con nRF Connect.
-Questa app richiede il firmware 14. Fai clic su «Modalità aggiornamento», poi carica firefly_v14_dfu.zip sulla luce con nRF Connect.
+Diese App braucht Firmware {0}. Klicke auf „Update-Modus“ und lade dann Firefly-Firmware-{0}.zip mit nRF Connect auf die Lampe.
+This app needs firmware {0}. Click “Update mode”, then load Firefly-Firmware-{0}.zip onto the light with nRF Connect.
+Cette app a besoin du firmware {0}. Clique sur « Mode mise à jour », puis installe Firefly-Firmware-{0}.zip sur la lampe avec nRF Connect.
+Esta app necesita el firmware {0}. Haz clic en «Modo de actualización» y carga Firefly-Firmware-{0}.zip en la luz con nRF Connect.
+Questa app richiede il firmware {0}. Fai clic su «Modalità aggiornamento», poi carica Firefly-Firmware-{0}.zip sulla luce con nRF Connect.
 
 Nicht jetzt
 Not now
@@ -1083,11 +1083,35 @@ La lampe note désormais le niveau de batterie toutes les heures. La courbe appa
 A partir de ahora la luz guarda el nivel de batería cada hora. La curva aparece tras unas dos horas.
 Da ora la luce registra il livello della batteria ogni ora. La curva appare dopo circa due ore.
 
-Grün: Lampe war am Lader
-Green: light was on the charger
-Vert : la lampe était en charge
-Verde: la luz estaba cargando
-Verde: la luce era in carica
+Orange: Licht war an. Die Zahl ist der Modus.
+Orange: light was on. The number is the mode.
+Orange : la lampe était allumée. Le chiffre est le mode.
+Naranja: la luz estaba encendida. El número es el modo.
+Arancione: la luce era accesa. Il numero è la modalità.
+
+Orange: Licht war an.
+Orange: light was on.
+Orange : la lampe était allumée.
+Naranja: la luz estaba encendida.
+Arancione: la luce era accesa.
+
+{0} Uhr: {1}, {2}
+{0}: {1}, {2}
+{0} : {1}, {2}
+{0}: {1}, {2}
+{0}: {1}, {2}
+
+Licht an
+Light on
+Lumière allumée
+Luz encendida
+Luce accesa
+
+Grün: am Lader. Dort ist der Wert ungenau und oft etwas zu hoch.
+Green: on the charger. The value is less exact there and often a bit too high.
+Vert : en charge. La valeur y est moins précise et souvent un peu trop haute.
+Verde: cargando. Ahí el valor es menos exacto y a menudo algo alto.
+Verde: in carica. Lì il valore è meno preciso e spesso un po’ troppo alto.
 
 Bluetooth ist aus. Bitte oben in der Menüleiste einschalten.
 Bluetooth is off. Please turn it on in the menu bar.
@@ -1527,9 +1551,621 @@ De nouveau connecté. Tes modifications ne sont pas encore enregistrées.
 Conectado de nuevo. Tus cambios aún no están guardados.
 Di nuovo collegato. Le modifiche non sono ancora salvate.
 
+Verbrauch
+Power use
+Consommation
+Consumo
+Consumo
+
+So viel Akku braucht jeder Modus wahrscheinlich. Das ist eine Schätzung aus Helligkeit und Muster. Steht „gemessen“ da, hat die Lampe nachgemessen.
+This is how much battery each mode will probably use. It is an estimate from brightness and pattern. Where it says “measured”, the light has checked it.
+Voici la batterie que chaque mode devrait consommer. C’est une estimation d’après la luminosité et le motif. Là où il est écrit « mesuré », la lampe a vérifié.
+Esta es la batería que probablemente gasta cada modo. Es una estimación según el brillo y el patrón. Donde pone «medido», la luz lo ha comprobado.
+Ecco quanta batteria consuma probabilmente ogni modalità. È una stima in base a luminosità e motivo. Dove c’è scritto «misurato», la luce ha controllato.
+
+etwa {0} % pro Stunde
+about {0}% per hour
+environ {0} % par heure
+aprox. {0} % por hora
+circa {0}% all’ora
+
+geschätzt
+estimated
+estimé
+estimado
+stimato
+
+gemessen
+measured
+mesuré
+medido
+misurato
+
+am sparsamsten
+uses least
+le plus économe
+gasta menos
+consuma meno
+
+braucht am meisten
+uses most
+consomme le plus
+gasta más
+consuma di più
+
+voller Akku: {0}
+full battery: {0}
+batterie pleine : {0}
+batería llena: {0}
+batteria piena: {0}
+
+jetzt noch: {0}
+left now: {0}
+reste : {0}
+quedan: {0}
+ora resta: {0}
+
+etwa {0}
+about {0}
+environ {0}
+aprox. {0}
+circa {0}
+
+über {0}
+over {0}
+plus de {0}
+más de {0}
+oltre {0}
+
+unter {0}
+under {0}
+moins de {0}
+menos de {0}
+meno di {0}
+
+insgesamt {0} an
+on for {0} in total
+allumé {0} au total
+usado {0} en total
+accesa {0} in totale
+
+noch nicht benutzt
+not used yet
+pas encore utilisé
+aún sin usar
+non ancora usata
+
+Zuletzt benutzt
+Recently used
+Utilisés récemment
+Usados hace poco
+Usate di recente
+
+Dauer
+Duration
+Durée
+Duración
+Durata
+
+Modus
+Mode
+Mode
+Modo
+Modalità
+
+früherer Modus
+earlier mode
+ancien mode
+modo anterior
+vecchia modalità
+
+bis zu {0} %
+up to {0}%
+jusqu’à {0} %
+hasta {0} %
+fino al {0}%
+
+Noch keine Einträge
+No entries yet
+Rien pour l’instant
+Todavía no hay nada
+Ancora niente
+
+Nach der nächsten Fahrt mit Licht steht hier, welcher Modus wie lange an war.
+After your next ride with light, you will see here which mode was on and for how long.
+Après ton prochain trajet avec lumière, tu verras ici quel mode a été allumé et combien de temps.
+Después de tu próximo trayecto con luz verás aquí qué modo estuvo encendido y cuánto tiempo.
+Dopo la prossima uscita con luce vedrai qui quale modalità è stata accesa e per quanto tempo.
+
+„Früherer Modus“ heißt: Du hast ihn inzwischen geändert oder gelöscht.
+“Earlier mode” means you have changed or deleted it since then.
+« Ancien mode » veut dire que tu l’as modifié ou supprimé depuis.
+«Modo anterior» significa que lo has cambiado o eliminado desde entonces.
+«Vecchia modalità» significa che nel frattempo l’hai cambiata o eliminata.
+
+Lese die Werte der Lampe …
+Reading values from the light…
+Lecture des valeurs de la lampe…
+Leyendo los valores de la luz…
+Leggo i valori della luce…
+
+Die Lampe hat den Verbrauch noch nicht gelernt. Deshalb sind die Zahlen nur grob geschätzt. Nach ein paar Fahrten und einmal Laden werden sie genauer.
+The light has not learned its power use yet, so these numbers are only a rough estimate. They get more accurate after a few rides and one charge.
+La lampe n’a pas encore appris sa consommation. Ces chiffres ne sont donc qu’une estimation approximative. Ils seront plus précis après quelques trajets et une recharge.
+La luz todavía no ha aprendido su consumo. Por eso estos números son solo una estimación aproximada. Serán más precisos tras unos trayectos y una carga.
+La luce non ha ancora imparato il suo consumo. Per questo i numeri sono solo una stima approssimativa. Diventano più precisi dopo qualche uscita e una ricarica.
+
+Die Lampe merkt sich die letzten 66 Einträge. Unter 1 Minute kommt nicht in die Liste, zählt aber bei „insgesamt“ mit. Änderst du einen Modus, gilt er als neuer Modus.
+The light remembers the last 66 entries. Less than 1 minute is not listed, but it still counts towards “in total”. If you change a mode, it counts as a new mode.
+La lampe retient les 66 dernières entrées. Moins de 1 minute n’apparaît pas dans la liste, mais compte dans « au total ». Si tu modifies un mode, il compte comme un nouveau mode.
+La luz recuerda las últimas 66 entradas. Menos de 1 minuto no sale en la lista, pero cuenta en «en total». Si cambias un modo, cuenta como modo nuevo.
+La luce ricorda le ultime 66 voci. Meno di 1 minuto non compare nell’elenco, ma conta in «in totale». Se cambi una modalità, vale come nuova.
+
+Licht an: {0} %
+Light on: {0}%
+Allumée : {0} %
+Encendida: {0} %
+Accesa: {0}%
+
+Akku der Lampe
+Battery of the light
+Batterie de la lampe
+Batería de la luz
+Batteria della luce
+
+Für deine Lampe gibt es Firmware {0} (Firefly-Firmware-{0}.zip). Das Update ist empfohlen, aber kein Muss: Alles, was die Lampe jetzt kann, geht weiter.
+Firmware {0} is available for your light (Firefly-Firmware-{0}.zip). The update is recommended, but not required: everything the light can do now keeps working.
+Le firmware {0} est disponible pour ta lampe (Firefly-Firmware-{0}.zip). La mise à jour est conseillée, mais pas obligatoire : tout ce que la lampe sait déjà faire continue de marcher.
+Hay un firmware {0} para tu luz (Firefly-Firmware-{0}.zip). La actualización es recomendable, pero no obligatoria: todo lo que la luz ya sabe hacer sigue funcionando.
+Per la tua luce c’è il firmware {0} (Firefly-Firmware-{0}.zip). L’aggiornamento è consigliato, ma non obbligatorio: tutto quello che la luce sa già fare continua a funzionare.
+
+Die Firmware ist neuer als diese App. Hol dir am besten die App {0}, dann kannst du alles Neue benutzen.
+The firmware is newer than this app. It is best to get app {0}, then you can use everything new.
+Le firmware est plus récent que cette app. Installe de préférence l’app {0} pour profiter de toutes les nouveautés.
+El firmware es más nuevo que esta app. Lo mejor es instalar la app {0} para usar todo lo nuevo.
+Il firmware è più recente di questa app. La cosa migliore è installare l’app {0} per usare tutte le novità.
+
+Signale
+Signals
+Signaux
+Señales
+Segnali
+
+Auf der Lampe ist noch eine frühe Firmware {0} ohne Signale. Lade Firefly-Firmware-{0}.zip neu auf die Lampe.
+The light still has an early firmware {0} without signals. Load Firefly-Firmware-{0}.zip onto the light again.
+La lampe a encore un premier firmware {0} sans les signaux. Installe à nouveau Firefly-Firmware-{0}.zip sur la lampe.
+La luz todavía tiene un primer firmware {0} sin señales. Vuelve a cargar Firefly-Firmware-{0}.zip en la luz.
+La luce ha ancora un primo firmware {0} senza segnali. Carica di nuovo Firefly-Firmware-{0}.zip sulla luce.
+
+Mit einer Fernbedienung zeigt die Lampe auch Bremslicht und Blinker. Änderungen gelten hier sofort, ohne Speichern.
+With a remote, the light also shows brake and turn signals. Changes here apply right away, without saving.
+Avec une télécommande, la lampe montre aussi le feu stop et les clignotants. Ici, les changements s’appliquent tout de suite, sans enregistrer.
+Con un mando, la luz también muestra el freno y los intermitentes. Aquí los cambios valen enseguida, sin guardar.
+Con un telecomando, la luce mostra anche freno e frecce. Qui le modifiche valgono subito, senza salvare.
+
+Signale empfangen
+Receive signals
+Recevoir les signaux
+Recibir señales
+Ricevi segnali
+
+Kostet etwas Akku, weil die Lampe bei Licht dauernd zuhört.
+Uses some battery, because the light keeps listening while it is on.
+Consomme un peu de batterie, car la lampe écoute en permanence quand elle est allumée.
+Gasta algo de batería, porque la luz escucha todo el tiempo mientras está encendida.
+Consuma un po’ di batteria, perché la luce ascolta sempre mentre è accesa.
+
+Kopple zuerst eine Fernbedienung oder gib unten eine Gruppennummer ein.
+First pair a remote or enter a group number below.
+Jumelle d’abord une télécommande ou saisis un numéro de groupe plus bas.
+Primero enlaza un mando o escribe abajo un número de grupo.
+Prima abbina un telecomando o inserisci sotto un numero di gruppo.
+
+Die Lampe hört gerade zu.
+The light is listening now.
+La lampe écoute en ce moment.
+La luz está escuchando ahora.
+La luce sta ascoltando ora.
+
+Das Zuhören klappt gerade nicht. Die Lampe versucht es gleich noch einmal.
+Listening does not work right now. The light will try again shortly.
+L’écoute ne marche pas en ce moment. La lampe va bientôt réessayer.
+Ahora mismo no puede escuchar. La luz lo intentará otra vez enseguida.
+In questo momento l’ascolto non funziona. La luce riproverà tra poco.
+
+Fernbedienung
+Remote
+Télécommande
+Mando
+Telecomando
+
+Fernbedienung koppeln
+Pair remote
+Jumeler la télécommande
+Enlazar el mando
+Abbina il telecomando
+
+Suche die Fernbedienung, noch {0} s
+Looking for the remote, {0} s left
+Recherche de la télécommande, encore {0} s
+Buscando el mando, quedan {0} s
+Cerco il telecomando, ancora {0} s
+
+Starte jetzt das Koppeln an der Fernbedienung und halte sie direkt an die Lampe.
+Now start pairing on the remote and hold it right next to the light.
+Lance maintenant le jumelage sur la télécommande et tiens-la tout contre la lampe.
+Inicia ahora el enlace en el mando y ponlo justo al lado de la luz.
+Avvia ora l’abbinamento sul telecomando e tienilo vicinissimo alla luce.
+
+Gehört, aber zu weit weg. Geh näher an die Lampe.
+Heard it, but it is too far away. Move closer to the light.
+Entendue, mais trop loin. Rapproche-la de la lampe.
+Se oye, pero está demasiado lejos. Acércalo a la luz.
+Sentito, ma è troppo lontano. Avvicinalo alla luce.
+
+Gekoppelt. Die Lampe kennt jetzt deine Fernbedienung.
+Paired. The light now knows your remote.
+Jumelée. La lampe connaît maintenant ta télécommande.
+Enlazado. La luz ya conoce tu mando.
+Abbinato. Ora la luce conosce il tuo telecomando.
+
+Zeit vorbei: Die Fernbedienung war zu weit weg. Halte sie direkt an die Lampe und versuch es noch einmal.
+Time is up: the remote was too far away. Hold it right next to the light and try again.
+Temps écoulé : la télécommande était trop loin. Tiens-la tout contre la lampe et réessaie.
+Se acabó el tiempo: el mando estaba demasiado lejos. Ponlo justo al lado de la luz e inténtalo otra vez.
+Tempo scaduto: il telecomando era troppo lontano. Tienilo vicinissimo alla luce e riprova.
+
+Zeit vorbei: Die Lampe hat keine Fernbedienung gehört. Versuch es noch einmal.
+Time is up: the light did not hear a remote. Try again.
+Temps écoulé : la lampe n’a entendu aucune télécommande. Réessaie.
+Se acabó el tiempo: la luz no ha oído ningún mando. Inténtalo otra vez.
+Tempo scaduto: la luce non ha sentito nessun telecomando. Riprova.
+
+Wo sitzt die Lampe?
+Where is the light mounted?
+Où est fixée la lampe ?
+¿Dónde está montada la luz?
+Dove è montata la luce?
+
+Links
+Left
+Gauche
+Izquierda
+Sinistra
+
+Mitte
+Middle
+Milieu
+Centro
+Centro
+
+Rechts
+Right
+Droite
+Derecha
+Destra
+
+Beide Seiten
+Both sides
+Deux côtés
+Ambos lados
+Entrambi i lati
+
+In der Mitte zeigt sie nur den Warnblinker, so wie die Original-Lampe.
+In the middle it only shows the hazard lights, like the original light.
+Au milieu, elle affiche seulement les feux de détresse, comme la lampe d’origine.
+En el centro solo muestra las luces de emergencia, como la luz original.
+Al centro mostra solo le quattro frecce, come la luce originale.
+
+Links zeigt sie den linken Blinker und den Warnblinker.
+On the left it shows the left turn signal and the hazard lights.
+À gauche, elle affiche le clignotant gauche et les feux de détresse.
+A la izquierda muestra el intermitente izquierdo y las luces de emergencia.
+A sinistra mostra la freccia sinistra e le quattro frecce.
+
+Rechts zeigt sie den rechten Blinker und den Warnblinker.
+On the right it shows the right turn signal and the hazard lights.
+À droite, elle affiche le clignotant droit et les feux de détresse.
+A la derecha muestra el intermitente derecho y las luces de emergencia.
+A destra mostra la freccia destra e le quattro frecce.
+
+Sie zeigt beide Blinker. Das ist zum Testen gedacht.
+It shows both turn signals. This is meant for testing.
+Elle affiche les deux clignotants. C’est prévu pour les tests.
+Muestra los dos intermitentes. Es para hacer pruebas.
+Mostra entrambe le frecce. Serve per le prove.
+
+Bremslicht
+Brake light
+Feu stop
+Luz de freno
+Luce di stop
+
+Blinker
+Turn signals
+Clignotants
+Intermitentes
+Frecce
+
+Modus der Gruppe folgen
+Follow the group’s mode
+Suivre le mode du groupe
+Seguir el modo del grupo
+Segui la modalità del gruppo
+
+Schaltet ein anderes Licht der Gruppe seinen Modus um, wechselt deine Lampe mit.
+When another light in the group changes its mode, your light changes too.
+Quand une autre lampe du groupe change de mode, la tienne change aussi.
+Cuando otra luz del grupo cambia de modo, la tuya también cambia.
+Quando un’altra luce del gruppo cambia modalità, cambia anche la tua.
+
+Rot ist schon ganz hell in Modus {0}. Dort fällt das Bremslicht weniger auf.
+Red is already at full brightness in mode {0}. The brake light stands out less there.
+Le rouge est déjà au maximum en mode {0}. Le feu stop s’y remarque moins.
+El rojo ya está al máximo en el modo {0}. Ahí la luz de freno se nota menos.
+Il rosso è già al massimo nella modalità {0}. Lì la luce di stop si nota meno.
+
+Gruppennummer
+Group number
+Numéro de groupe
+Número de grupo
+Numero di gruppo
+
+Übernehmen
+Apply
+Appliquer
+Aplicar
+Applica
+
+Diese Nummer geht nicht. Nimm eine andere.
+This number does not work. Use a different one.
+Ce numéro ne marche pas. Prends-en un autre.
+Este número no vale. Usa otro.
+Questo numero non va bene. Usane un altro.
+
+Gleiche Nummer = gleiche Gruppe. Die Nummer hat 8 Zeichen, nur 0–9 und A–F. Beim Koppeln kommt sie von selbst.
+Same number = same group. The number has 8 characters, only 0–9 and A–F. Pairing fills it in for you.
+Même numéro = même groupe. Le numéro a 8 caractères, seulement 0–9 et A–F. Le jumelage le remplit tout seul.
+Mismo número = mismo grupo. El número tiene 8 caracteres, solo 0–9 y A–F. Al enlazar se rellena solo.
+Stesso numero = stesso gruppo. Il numero ha 8 caratteri, solo 0–9 e A–F. Con l’abbinamento si inserisce da solo.
+
+Ausprobieren
+Try it out
+Essayer
+Probar
+Prova
+
+Warnblinker
+Hazard lights
+Feux de détresse
+Emergencia
+Quattro frecce
+
+Bremse
+Brake
+Frein
+Freno
+Freno
+
+Aus
+Off
+Arrêt
+Apagar
+Spegni
+
+Die Lampe zeigt gerade: {0}
+The light is showing: {0}
+La lampe affiche : {0}
+La luz muestra ahora: {0}
+La luce mostra ora: {0}
+
+nichts
+nothing
+rien
+nada
+niente
+
+Links und Rechts zeigt sie nur, wenn oben die passende Seite gewählt ist.
+It only shows left and right if the matching side is selected above.
+Elle affiche gauche et droite seulement si le bon côté est choisi plus haut.
+Solo muestra izquierda y derecha si arriba está elegido el lado correcto.
+Mostra sinistra e destra solo se sopra è scelto il lato giusto.
+
+Blinker links
+Left turn signal
+Clignotant gauche
+Intermitente izquierdo
+Freccia sinistra
+
+Blinker rechts
+Right turn signal
+Clignotant droit
+Intermitente derecho
+Freccia destra
+
+Signal aus
+Signal off
+Signal éteint
+Señal apagada
+Segnale spento
+
+Koppeln
+Pairing
+Jumelage
+Enlace
+Abbinamento
+
+Gruppe an oder aus
+Group on or off
+Groupe allumé ou éteint
+Grupo encendido o apagado
+Gruppo acceso o spento
+
+Licht der Gruppe
+Light in the group
+Lampe du groupe
+Luz del grupo
+Luce del gruppo
+
+Nachricht {0}
+Message {0}
+Message {0}
+Mensaje {0}
+Messaggio {0}
+
+Zuletzt empfangen
+Recently received
+Reçu récemment
+Recibido hace poco
+Ricevuti di recente
+
+Noch nichts. Hier steht, was die Lampe hört, solange diese Seite offen ist.
+Nothing yet. This shows what the light hears while this page is open.
+Rien pour l’instant. Ici s’affiche ce que la lampe entend tant que cette page est ouverte.
+Todavía nada. Aquí aparece lo que oye la luz mientras esta página está abierta.
+Ancora niente. Qui compare quello che la luce sente finché questa pagina è aperta.
+
+deine Gruppe
+your group
+ton groupe
+tu grupo
+il tuo gruppo
+
+andere Gruppe
+other group
+autre groupe
+otro grupo
+altro gruppo
+
+stark
+strong
+fort
+fuerte
+forte
+
+mittel
+medium
+moyen
+media
+medio
+
+schwach
+weak
+faible
+débil
+debole
+
+Seit dem Start gehört: {0}, davon aus deiner Gruppe: {1}
+Heard since start: {0}, of these from your group: {1}
+Entendus depuis le démarrage : {0}, dont de ton groupe : {1}
+Oídos desde el inicio: {0}, de ellos de tu grupo: {1}
+Sentiti dall’avvio: {0}, di cui dal tuo gruppo: {1}
+
+Noch nicht mit einer echten Lumos-Fernbedienung getestet. Mit der neueren mit USB-C sollte es klappen, mit älteren nicht.
+Not yet tested with a real Lumos remote. It should work with the newer one with USB-C, but not with older ones.
+Pas encore testé avec une vraie télécommande Lumos. Cela devrait marcher avec la plus récente en USB-C, mais pas avec les anciennes.
+Aún no probado con un mando Lumos de verdad. Debería funcionar con el más nuevo, con USB-C, pero no con los antiguos.
+Non ancora provato con un vero telecomando Lumos. Dovrebbe funzionare con quello più nuovo con USB-C, ma non con quelli vecchi.
+
+Fernbedienung gekoppelt
+Remote paired
+Télécommande jumelée
+Mando enlazado
+Telecomando abbinato
+
+Keine Fernbedienung gefunden
+No remote found
+Aucune télécommande trouvée
+No se encontró ningún mando
+Nessun telecomando trovato
+
+Zuhören hat nicht geklappt
+Listening did not work
+L’écoute n’a pas marché
+No se pudo escuchar
+L’ascolto non ha funzionato
+
 {0} %
 {0}%
 {0} %
 {0} %
 {0}%
+
+Rohe Messwerte
+Raw readings
+Mesures brutes
+Lecturas en bruto
+Valori grezzi
+
+Messwert der Lampe
+Reading from the light
+Mesure de la lampe
+Lectura de la luz
+Valore della luce
+
+Direkt aus der Spannung
+Straight from the voltage
+Directement d’après la tension
+Directo del voltaje
+Direttamente dalla tensione
+
+Anzeige der Lampe
+Shown by the light
+Affiché par la lampe
+Lo que indica la luz
+Indicato dalla luce
+
+Gerade
+Right now
+En ce moment
+Ahora mismo
+In questo momento
+
+am Lader: Spannung ist höher
+on the charger: voltage is higher
+en charge : la tension est plus haute
+cargando: el voltaje es más alto
+in carica: la tensione è più alta
+
+Licht an: Spannung ist niedriger
+light on: voltage is lower
+lumière allumée : la tension est plus basse
+luz encendida: el voltaje es más bajo
+luce accesa: la tensione è più bassa
+
+Licht aus
+Light off
+Lumière éteinte
+Luz apagada
+Luce spenta
+
+Messwerte kopieren
+Copy readings
+Copier les mesures
+Copiar lecturas
+Copia i valori
+
+{0} Werte, zum Beispiel für Numbers
+{0} readings, for example for Numbers
+{0} mesures, par exemple pour Numbers
+{0} lecturas, por ejemplo para Numbers
+{0} valori, per esempio per Numbers
+
+Die Lampe hat noch nichts gemessen.
+The light has not measured anything yet.
+La lampe n’a encore rien mesuré.
+La luz aún no ha medido nada.
+La luce non ha ancora misurato nulla.
+
+Die Lampe misst alle 10 Sekunden. Die App merkt sich die Werte nur, solange sie verbunden ist. Volt ist aus dem Messwert berechnet und nicht mit einem Messgerät geprüft.
+The light measures every 10 seconds. The app only records while it is connected. Volts are calculated from the reading and not checked with a meter.
+La lampe mesure toutes les 10 secondes. L’app n’enregistre que lorsqu’elle est connectée. Les volts sont calculés, pas vérifiés avec un appareil de mesure.
+La luz mide cada 10 segundos. La app solo guarda valores mientras está conectada. Los voltios se calculan, no se han comprobado con un medidor.
+La luce misura ogni 10 secondi. L’app registra solo mentre è collegata. I volt sono calcolati, non verificati con uno strumento.
+
+Debug-Modus: rohe Akku-Spannung auf der Seite „Akku“ zeigen
+Debug mode: show the raw battery voltage on the “Battery” page
+Mode débogage : afficher la tension brute sur la page « Batterie »
+Modo de depuración: mostrar el voltaje en la página «Batería»
+Modalità debug: mostra la tensione grezza nella pagina «Batteria»
 """#

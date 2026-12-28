@@ -300,3 +300,14 @@ Taste P0.07 und led_step v2 funktionieren am Gerät.
 - Bekannt: Wird die Taste gleich nach einer Fahrt 5 s gehalten (Update-Modus), fehlt diese Fahrt in der Liste. Absichtlich so, der Rückweg soll einfach bleiben.
 - 28 absichtlich eingebaute Fehler werden von den Tests alle gefunden. Über 30 % Akku verhält sich 14 im Zufalls-Vergleich genau wie 13.
 - **Läuft auf der echten Lampe** (Nutzer meldet am 2026-12-27: "hat geklappt"). Offen: Akku-Reserve (Akku war noch voll), Knopf "iPhone koppeln" nicht einzeln abgefragt, Standby-Verbrauch.
+
+## Version 1.15 (`firefly_v15/`, `Firefly_1.15.app`): Signale, Verbrauch pro Modus, Akku-Signal bei Licht
+- Firmware und Mac-App tragen ab jetzt dieselbe Nummer. Zip SHA-256 29a24958bbaa0433923327dbad00f9d2f2d3de02289655f0be39509d41fb671e, CRC 0xF31F, 21648 Bytes.
+- **Signale:** hört auf Bluetooth-Werbung der Firma 0x0F04 (Art, CC, vier Bytes Gruppennummer, Gruppe, Gerät, Wert; Wert = Blinker x 16 + Bremse). Ab Werk aus, sendet selbst nichts davon. Der alte Lumos-Funk (kein Bluetooth) wird nicht unterstützt.
+- Grenzen: links und rechts enden nach 45 s, Warnblinker nach 10 min, höchstens 3 neue Blitze pro Sekunde je LED-Gruppe, Blinker geht vor Bremse, nur bei eingeschaltetem Licht.
+- **Akku-Signal bei Licht:** Name "Firefly 50 %" und Herstellerdaten wie beim Laden, letztes Byte 2 (am Lader 3). Neben einer Verbindung als eigene Werbung etwa jede Sekunde.
+- **Verbrauch:** 66 Einträge, welcher Modus wann wie lange an war, dazu die Summe je Modus. Die App rechnet daraus Prozent pro Stunde.
+- **App:** Seiten "Verbrauch" und "Signale", Licht-Zeiten im Akku-Verlauf, Debug-Modus mit roher Akku-Spannung. Behoben: Die Kurve stieg ohne Laden an; das Fenster stockte einmal pro Sekunde.
+- **Auf der echten Lampe bestätigt (2026-12-28):** Licht, 5 s halten, Rad-Training auf der Uhr, Mac-App, Koppeln mit dem ESP32, Bremse, Blinker.
+- Stolperstein: Nach jedem Neubau fragt macOS neu nach Bluetooth. Solange das unbeantwortet ist, zeigt die App nur "Suche die Lampe".
+- Offen: Akku-Signal neben der Uhr, echte Lumos-Fernbedienung, Verbrauch beim Zuhören, Standby-Verbrauch, Akku-Reserve.

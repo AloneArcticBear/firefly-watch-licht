@@ -7,7 +7,7 @@
 
 Das Projekt besteht aus einer eigenen Firmware für das Fahrradlicht *Lumos Firefly* und einer Mac-App zum Einstellen.
 
-**[⬇️ Fertige Firmware und Mac-App herunterladen](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v14)**
+**[⬇️ Fertige Firmware und Mac-App herunterladen](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v1.15)**
 
 ![Mac-App: einen Licht-Modus einstellen](bilder_claude/modus.png)
 
@@ -26,6 +26,8 @@ Vor jeder Fahrt das Licht von Hand einzuschalten, vergisst man leicht. Das Rad-T
 - **Akku im Blick:** Stand, Verlauf der letzten 7 Tage, Warnung und eine Vorhersage für morgen
 - **Akku-Reserve:** Wird der Akku unterwegs knapp, wird das Licht langsam dunkler, höchstens bis auf 30 %. So geht es nicht plötzlich aus
 - **Fahrten-Liste:** Die Mac-App zeigt, wann und wie lange du mit Licht gefahren bist und wie viel Akku das etwa gekostet hat
+- **Verbrauch pro Modus:** Die Mac-App zeigt, wie viel Akku jeder Licht-Modus etwa braucht und wie lange er noch reicht
+- **Bremslicht und Blinker:** Die Lampe kann die Funk-Signale einer Lumos-Fernbedienung empfangen. Ab Werk ist das aus. [So geht’s](#bremslicht-und-blinker)
 - **Lade-Anzeige:** Auf dem Ladepad zeigt die Lampe, wie voll sie ist
 - **Akku auf dem iPhone:** Die Lampe meldet ihren Akku ans gekoppelte iPhone. [So geht’s](#akku-auf-dem-iphone)
 - **App in fünf Sprachen:** Deutsch, Englisch, Französisch, Spanisch und Italienisch. Sie nimmt die Sprache vom Mac, unter „Allgemein“ kannst du sie ändern
@@ -36,7 +38,9 @@ Vor jeder Fahrt das Licht von Hand einzuschalten, vergisst man leicht. Das Rad-T
 |---|---|
 | ![Zeiten aus dem Kalender](bilder_claude/kalender.png) | ![Akku-Verlauf](bilder_claude/akku.png) |
 
-![Fahrten-Liste in der Mac-App](bilder_claude/fahrten.png)
+| Verbrauch pro Modus | Fahrten-Liste |
+|---|---|
+| ![Verbrauch pro Modus](bilder_claude/verbrauch.png) | ![Fahrten-Liste in der Mac-App](bilder_claude/fahrten.png) |
 
 *Die Bilder zeigen Beispieldaten.*
 
@@ -81,6 +85,36 @@ Die Mac-App braucht man nur zum Einstellen. Danach läuft alles ohne Mac.
 - Die Liste steht in der Mac-App auf der Seite „Fahrten“. Sie bleibt in der Lampe und geht nirgendwohin.
 - Der Akkuverbrauch ist geschätzt, deshalb steht dort „etwa“.
 - Nach einem Neustart kennt die Lampe die Uhrzeit erst wieder, wenn sie sich mit der App verbindet. Fahrten davor können ohne Zeit bleiben.
+
+## Verbrauch pro Modus
+
+Ab Version 1.15, in der Mac-App auf der Seite „Verbrauch“:
+
+- Zu jedem Modus steht dort, wie viel Prozent Akku er etwa pro Stunde braucht. Zuerst ist das geschätzt, nach längerer Benutzung misst die Lampe nach.
+- Darunter steht, welcher Modus wann wie lange an war. Die Lampe merkt sich die letzten 66 Einträge.
+- Im Akku-Verlauf auf der Seite „Akku“ ist markiert, wann das Licht an war und in welchem Modus.
+- Zum Tüfteln gibt es auf der Seite „Lampe“ einen Debug-Modus. Er zeigt die rohe Akku-Spannung (berechnet, nicht mit einem Messgerät verglichen).
+
+## Bremslicht und Blinker
+
+Ab Version 1.15 kann die Lampe Bremse, Blinker und Gruppen-Modus einer Lumos-Fernbedienung empfangen (die neuere Bluetooth-Art, nicht den alten Lumos-Funk).
+
+> [!WARNING]
+> Verlass dich im Straßenverkehr nicht darauf. Zeig weiter mit der Hand an, wohin du abbiegst.
+
+1. Lampe mit der Mac-App verbinden (Taste dreimal schnell drücken).
+2. Auf der Seite „Signale“ auf **Fernbedienung koppeln** klicken. Die Lampe sucht 60 Sekunden.
+3. An der Fernbedienung das Koppeln starten und sie direkt an die Lampe halten.
+4. Einstellen, wo die Lampe sitzt: links, Mitte oder rechts. In der Mitte zeigt sie nur Bremse und Warnblinker.
+
+- Bremslicht und Blinker erscheinen nur, wenn das Licht an ist.
+- Das Zuhören kostet etwas Akku. Wie viel, ist noch nicht gemessen. Auf der Seite „Signale“ kannst du es ausschalten.
+- **Geprüft** ist das bisher nur mit einem ESP32, der die Fernbedienung nachspielt: Koppeln, Bremse und Blinker klappen an einer echten Lampe. Mit einer echten Lumos-Fernbedienung ist es noch nicht getestet.
+- Keine Fernbedienung? Das [Programm für den ESP32](esp32_fernbedienung_claude/README_claude.md) liegt bei. Es ist nur zum Testen an der eigenen Lampe gedacht.
+
+## Akku-Signal bei Licht
+
+Ab Version 1.15 soll die Lampe ihren Akkustand auch bei eingeschaltetem Licht aussenden, auch während die Uhr verbunden ist. In nRF Connect heißt sie dann unter „Scanner“ zum Beispiel „Firefly 50 %“. An einer echten Lampe ist das noch nicht bestätigt.
 
 ## Beim Laden
 
@@ -150,10 +184,10 @@ Mit der Uhr als Auslöser macht die Verbindung auf dem Pad Pause, solange Licht 
 **Vorher:** Besorg dir die Original-Firmware und notiere deine Version. [So geht’s](ZURUECK_ZUM_ORIGINAL_claude.md#schritt-1-original-datei-besorgen). Sie liegt hier nicht bei, weil sie Lumos gehört. Ohne sie kommst du nicht zurück zum Original.
 
 1. Lampe laden.
-2. `firefly_v14_dfu.zip` aus dem [Release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v14) aufs iPhone laden. Nicht entpacken.
+2. `Firefly-Firmware-1.15.zip` aus dem [Release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v1.15) aufs iPhone laden. Nicht entpacken.
 3. In nRF Connect mit der Lampe verbinden (sie heißt `FFPVT`), auf das DFU-Symbol tippen und die Datei auswählen. Hast du schon eine ältere eigene Firmware drauf? Dann vorher die Taste 5 s halten, bis alle Farben leuchten. Die Lampe steht danach oft ohne Namen oder als `DfuTarg` in der Liste.
 4. Taste einmal kurz drücken. Das Licht muss angehen.
-5. `Firefly-Mac-App-1.13.zip` aus dem [Release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v14) laden, entpacken und `Firefly_1.13.app` öffnen (Mac mit Apple-Chip). macOS blockiert den ersten Start: Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“. Oder selbst bauen, dafür reichen Apples Command Line Tools:
+5. `Firefly-Mac-App-1.15.zip` aus dem [Release](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v1.15) laden, entpacken und `Firefly_1.15.app` öffnen (Mac mit Apple-Chip). macOS blockiert den ersten Start: Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“. Fragt macOS danach nach Bluetooth, klick auf „Erlauben“, sonst findet die App die Lampe nicht. Oder selbst bauen, dafür reichen Apples Command Line Tools:
    ```bash
    cd mac_app_claude && ./app_bauen.sh
    ```
@@ -172,11 +206,11 @@ Du willst wieder die Firmware von Lumos? Kurz geht das so:
 
 **[➡️ Genaue Anleitung mit Hilfe bei Problemen](ZURUECK_ZUM_ORIGINAL_claude.md)**
 
-Das Zurückspielen von V1.26 hat an einer Lampe geklappt. Direkt von Firmware 10, 11 oder 12 aus ist es noch nicht dokumentiert ausprobiert.
+Das Zurückspielen von V1.26 hat an einer Lampe geklappt. Direkt von der eigenen Firmware (10 oder neuer) aus ist es noch nicht dokumentiert ausprobiert.
 
 ## Sicherheit
 
-- **Firmware 14 läuft auf einer echten Lampe.** Die Akku-Reserve und der Knopf „iPhone koppeln“ sind bisher nur im Simulator getestet. Mit Firmware 12 auf einer echten Lampe bestätigt sind: Laden wird erkannt, die Mac-App verbindet sich, das iPhone koppelt sich und zeigt den Akku. Länger im Einsatz ist [Firmware 10](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v10).
+- **Version 1.15 läuft auf einer echten Lampe.** Bestätigt sind: Licht und Taste, der Weg in den Update-Modus, Rad-Training auf der Uhr, die Mac-App sowie Koppeln, Bremse und Blinker mit dem ESP32. Mit Firmware 12 bestätigt: Laden wird erkannt, das iPhone koppelt sich und zeigt den Akku. Bisher nur im Simulator getestet sind die Akku-Reserve, der Knopf „iPhone koppeln“ und das Akku-Signal bei Licht. Länger im Einsatz ist [Firmware 10](https://github.com/AloneArcticBear/firefly-watch-licht/releases/tag/v10).
 - Nur Pakete aus `firefly_v…` flashen. Die anderen Ordner sind alte Versuche.
 - In die Firmware ist ein Weg zurück in den Update-Modus eingebaut: Taste 5 s halten. Wird die Lampe lange nicht benutzt (30 Tage, ganz aus 90 Tage), geht sie von selbst in den Update-Modus. Nach dem Flashen, oder wenn der Akku ganz leer war, passiert das schon nach 60 Minuten, wenn du nie die Taste drückst.
 - Bootloader und Bluetooth-Teil der Lampe werden nicht überschrieben. Ein Restrisiko bleibt trotzdem.
@@ -186,8 +220,9 @@ Das Zurückspielen von V1.26 hat an einer Lampe geklappt. Direkt von Firmware 10
 
 | Ordner / Datei | Inhalt |
 |---|---|
-| [`custom_fw_claude/firefly_v14/`](custom_fw_claude/firefly_v14/) | aktuelle Firmware in C, Simulator und Tests |
+| [`custom_fw_claude/firefly_v15/`](custom_fw_claude/firefly_v15/) | aktuelle Firmware in C, Simulator und Tests |
 | [`mac_app_claude/`](mac_app_claude/) | Mac-App in SwiftUI |
+| [`esp32_fernbedienung_claude/`](esp32_fernbedienung_claude/README_claude.md) | Test-Fernbedienung für den ESP32 |
 | [`FINDINGS_claude.md`](FINDINGS_claude.md) | alles über Hardware, Pins und Versionen |
 | [`BLUETOOTH_BEFEHLE_claude.md`](BLUETOOTH_BEFEHLE_claude.md) | Befehle der Original-Firmware |
 | [`ZURUECK_ZUM_ORIGINAL_claude.md`](ZURUECK_ZUM_ORIGINAL_claude.md) | zurück zum Original |
@@ -195,7 +230,7 @@ Das Zurückspielen von V1.26 hat an einer Lampe geklappt. Direkt von Firmware 10
 Firmware bauen und testen:
 
 ```bash
-cd custom_fw_claude/firefly_v14 && ./build.sh && ./test_alles.sh
+cd custom_fw_claude/firefly_v15 && ./build.sh && ./test_alles.sh
 ```
 
 Nötig sind `arm-none-eabi-gcc`, eine Python-Umgebung in `.venv` mit `capstone` und das Nordic nRF5 SDK 11.0.0 unter `nordic_sdk/nRF5_SDK_11.0.0/`. Die Tests führen die echte Firmware in einem Simulator aus, mit nachgespielter Uhr, iPhone und Mac.
